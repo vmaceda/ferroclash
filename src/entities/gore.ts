@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AABB } from '../engine/types';
+import { getGibTextures } from '../procgen/sprites';
 
 interface Particle {
   mesh: THREE.Mesh;
@@ -16,12 +17,11 @@ export class GoreSystem {
   private decals: THREE.Mesh[] = [];
   private scene: THREE.Scene;
 
-  private gibGeo = new THREE.PlaneGeometry(0.36, 0.36);
-  private sparkGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
-  private decalGeo = new THREE.PlaneGeometry(1.1, 1.1);
+  private gibGeo = new THREE.PlaneGeometry(0.55, 0.55);
+  private sparkGeo = new THREE.SphereGeometry(0.08, 6, 6);
+  private decalGeo = new THREE.PlaneGeometry(1.25, 1.25);
 
-  private gibMat = new THREE.MeshBasicMaterial({ color: 0xb91c1c, side: THREE.DoubleSide });
-  private meatMat = new THREE.MeshBasicMaterial({ color: 0x7f1d1d, side: THREE.DoubleSide });
+  private gibMats: THREE.MeshBasicMaterial[];
   private decalMat = new THREE.MeshBasicMaterial({
     color: 0x6b0f0f,
     transparent: true,
@@ -31,11 +31,20 @@ export class GoreSystem {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+    this.gibMats = getGibTextures().map(
+      (tex) =>
+        new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.25,
+          side: THREE.DoubleSide,
+        })
+    );
   }
 
   spawnGibExplosion(pos: THREE.Vector3, count = 14): void {
     for (let i = 0; i < count; i++) {
-      const mat = i % 2 === 0 ? this.gibMat : this.meatMat;
+      const mat = this.gibMats[i % this.gibMats.length];
       const mesh = new THREE.Mesh(this.gibGeo, mat);
       mesh.position.copy(pos).add(new THREE.Vector3(0, 0.7, 0));
       this.scene.add(mesh);
