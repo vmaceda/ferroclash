@@ -163,9 +163,9 @@ export class GameWorld {
     this.scene.add(this.camera);
     this.scene.add(this.levelGroup);
 
-    this.hemiLight = new THREE.HemisphereLight(this.theme.ambientSky, this.theme.ambientGround, 1.0);
+    this.hemiLight = new THREE.HemisphereLight(this.theme.ambientSky, this.theme.ambientGround, 1.55);
     this.scene.add(this.hemiLight);
-    this.sunLight = new THREE.DirectionalLight(this.theme.sunColor, 0.95);
+    this.sunLight = new THREE.DirectionalLight(this.theme.sunColor, 1.35);
     this.sunLight.position.set(25, 45, 20);
     this.scene.add(this.sunLight);
 

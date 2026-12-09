@@ -120,9 +120,9 @@ export class WeaponViewmodel {
 
   constructor(camera: THREE.Camera) {
     const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x1e222b,
-      roughness: 0.4,
-      metalness: 0.8,
+      color: 0x4b5563,
+      roughness: 0.42,
+      metalness: 0.6,
     });
 
     for (const id of WEAPON_ORDER) {
