@@ -12,7 +12,7 @@ const settings: GameSettings = {
   mouseSensitivity: 1.0,
   gamepadSensitivity: 1.2,
   touchSensitivity: 1.1,
-  pixelScale: 0.75,
+  quality: 'medium',
   mobileControls: 'auto',
   mobileAutoFire: true,
   aimAssistStrength: 0.85,
@@ -46,11 +46,11 @@ menuOverlay.innerHTML = `
       </div>
     </div>
     <div class="row">
-      <span>RETRO PIXELATION</span>
-      <select id="sel-pixel" class="btn" style="padding:6px 10px;">
-        <option value="0.5">0.5x (CRISP BOLTGUN)</option>
-        <option value="0.75" selected>0.75x (BALANCED)</option>
-        <option value="1.0">1.0x (NATIVE)</option>
+      <span>GRAPHICS QUALITY</span>
+      <select id="sel-quality" class="btn" style="padding:6px 10px;">
+        <option value="low">LOW (NO BLOOM / MAX FPS)</option>
+        <option value="medium" selected>MEDIUM (BLOOM + ACES)</option>
+        <option value="high">HIGH (ULTRA BLOOM)</option>
       </select>
     </div>
     <div class="row">
@@ -129,10 +129,10 @@ menuOverlay.querySelector('#btn-rand-seed')!.addEventListener('click', () => {
 });
 
 menuOverlay.querySelector('#btn-launch')!.addEventListener('click', () => {
-  settings.pixelScale = parseFloat((menuOverlay.querySelector('#sel-pixel') as HTMLSelectElement).value);
+  settings.quality = (menuOverlay.querySelector('#sel-quality') as HTMLSelectElement).value as GameSettings['quality'];
   settings.mobileControls = (menuOverlay.querySelector('#sel-touch') as HTMLSelectElement).value as GameSettings['mobileControls'];
   settings.mobileAutoFire = (menuOverlay.querySelector('#chk-autofire') as HTMLInputElement).checked;
-  world.rebuildRenderTarget();
+  world.applyQuality();
   soundEngine.init();
   soundEngine.setVolumes(settings.sfxVolume, settings.musicVolume);
 

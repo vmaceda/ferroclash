@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { soundEngine } from '../engine/audio';
 import { InputManager, InputState } from '../engine/input';
 import { raycastBlocks } from '../engine/physics';
@@ -8,15 +12,18 @@ import {
   GameSettings,
   KillFeedEntry,
   LevelData,
+  QualityTier,
   ScoreEntry,
   Team,
 } from '../engine/types';
 import { BotEntity } from '../entities/bot';
 import { GoreSystem } from '../entities/gore';
 import { Player } from '../entities/player';
+import { buildBakedAOLevelGroup } from '../procgen/aoMesh';
 import { generateLevel } from '../procgen/levels';
 import { ArchetypeId, getPickupTexture } from '../procgen/sprites';
 import { createProceduralMaterials, TextureSet } from '../procgen/textures';
+import { ArenaTheme, pickTheme } from '../procgen/themes';
 import { DamageableTarget, ProjectileSystem } from '../weapons/projectiles';
 import { WeaponViewmodel } from '../weapons/viewmodel';
 import { WEAPONS } from '../weapons/weapons';
@@ -134,62 +141,71 @@ export class GameWorld {
   private announcementTimer = 0;
   private firstBloodDone = false;
 
-  // Low-res retro pixelation target
-  private renderTarget: THREE.WebGLRenderTarget | null = null;
-  private postScene = new THREE.Scene();
-  private postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private postQuad: THREE.Mesh;
+  private composer: EffectComposer;
+  private bloomPass: UnrealBloomPass;
+  private hemiLight: THREE.HemisphereLight;
+  private sunLight: THREE.DirectionalLight;
+  private theme: ArenaTheme = pickTheme('IRON-99', 1);
+  private animatedPrisms: THREE.Mesh[] = [];
+  private animTime = 0;
 
   constructor(container: HTMLElement, public settings: GameSettings) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
     this.input.attach(this.renderer.domElement);
 
-    this.scene.background = new THREE.Color(0x0b0c12);
-    this.scene.fog = new THREE.FogExp2(0x0b0c12, 0.012);
+    this.scene.background = new THREE.Color(this.theme.sky);
+    this.scene.fog = new THREE.FogExp2(this.theme.fog, this.theme.fogDensity);
     this.scene.add(this.camera);
     this.scene.add(this.levelGroup);
 
-    // Lighting
-    const hemi = new THREE.HemisphereLight(0x8899bb, 0x221818, 0.9);
-    this.scene.add(hemi);
-    const dir = new THREE.DirectionalLight(0xffeedd, 0.85);
-    dir.position.set(25, 45, 20);
-    this.scene.add(dir);
+    this.hemiLight = new THREE.HemisphereLight(this.theme.ambientSky, this.theme.ambientGround, 1.0);
+    this.scene.add(this.hemiLight);
+    this.sunLight = new THREE.DirectionalLight(this.theme.sunColor, 0.95);
+    this.sunLight.position.set(25, 45, 20);
+    this.scene.add(this.sunLight);
 
     this.materials = createProceduralMaterials();
     this.gore = new GoreSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene, this.gore);
     this.viewmodel = new WeaponViewmodel(this.camera);
 
-    // Post quad for pixelation
-    const qMat = new THREE.MeshBasicMaterial({ map: null });
-    this.postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), qMat);
-    this.postScene.add(this.postQuad);
-    this.rebuildRenderTarget();
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.52, 0.42, 0.82);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
 
+    this.applyQuality();
     window.addEventListener('resize', () => this.onResize());
   }
 
-  rebuildRenderTarget(): void {
-    const w = Math.max(160, Math.floor(window.innerWidth * this.settings.pixelScale));
-    const h = Math.max(120, Math.floor(window.innerHeight * this.settings.pixelScale));
-    if (this.renderTarget) this.renderTarget.dispose();
-    this.renderTarget = new THREE.WebGLRenderTarget(w, h, {
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
-    });
-    (this.postQuad.material as THREE.MeshBasicMaterial).map = this.renderTarget.texture;
+  applyQuality(): void {
+    const qMap: Record<QualityTier, { pr: number; bloom: boolean; bloomScale: number }> = {
+      low: { pr: 1.0, bloom: false, bloomScale: 0.5 },
+      medium: { pr: 1.5, bloom: true, bloomScale: 0.5 },
+      high: { pr: 2.0, bloom: true, bloomScale: 1.0 },
+    };
+    const cfg = qMap[this.settings.quality];
+    const pr = Math.min(window.devicePixelRatio || 1, cfg.pr);
+    const w = window.innerWidth || 1;
+    const h = window.innerHeight || 1;
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(pr);
+    this.composer.setSize(w, h);
+    this.bloomPass.enabled = cfg.bloom;
+    this.bloomPass.resolution.set(w * pr * cfg.bloomScale, h * pr * cfg.bloomScale);
   }
 
   private onResize(): void {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.rebuildRenderTarget();
+    this.applyQuality();
   }
 
   startMatch(mode: GameModeType, seed: string, stage = 1): void {
@@ -236,28 +252,54 @@ export class GameWorld {
     this.redFlagDroppedPos = null;
     this.blueFlagDroppedPos = null;
 
+    this.animatedPrisms = [];
+    this.theme = pickTheme(this.seed, this.stage);
+    this.scene.background = new THREE.Color(this.theme.sky);
+    this.scene.fog = new THREE.FogExp2(this.theme.fog, this.theme.fogDensity);
+    this.hemiLight.color.setHex(this.theme.ambientSky);
+    this.hemiLight.groundColor.setHex(this.theme.ambientGround);
+    this.sunLight.color.setHex(this.theme.sunColor);
+
     this.level = generateLevel(this.mode, this.seed, this.stage);
 
-    // Build 3D geometry
-    for (const b of this.level.blocks) {
-      const w = b.maxX - b.minX;
-      const h = b.maxY - b.minY;
-      const d = b.maxZ - b.minZ;
-      const geo = new THREE.BoxGeometry(w, h, d);
-      const mat = this.materials[b.material ?? 'steel'];
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2);
-      this.levelGroup.add(mesh);
-    }
+    // Build tessellated 3D geometry with baked per-vertex AO
+    const aoGroup = buildBakedAOLevelGroup(this.level.blocks, this.materials, this.theme);
+    this.levelGroup.add(aoGroup);
 
-    // Jump pads
+    // Jump pads + glowing energy rings
+    const jpRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(this.theme.accent).multiplyScalar(1.5),
+      toneMapped: false,
+    });
     for (const jp of this.level.jumpPads) {
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(jp.radius, jp.radius, 0.2, 12), this.materials.jumpPad);
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(jp.radius, jp.radius, 0.2, 16), this.materials.jumpPad);
       pad.position.copy(jp.position);
       this.levelGroup.add(pad);
-      const light = new THREE.PointLight(0x00ffcc, 2.5, 8);
+
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(jp.radius * 0.92, 0.08, 6, 20), jpRingMat);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.copy(jp.position).add(new THREE.Vector3(0, 0.25, 0));
+      this.levelGroup.add(halo);
+
+      const light = new THREE.PointLight(this.theme.accent, 3.0, 9);
       light.position.copy(jp.position).add(new THREE.Vector3(0, 1.0, 0));
       this.levelGroup.add(light);
+    }
+
+    // Floating accent prisms over powerups / key nodes
+    const prismMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(this.theme.accentSecondary).multiplyScalar(1.6),
+      toneMapped: false,
+      wireframe: false,
+    });
+    const prismGeo = new THREE.OctahedronGeometry(0.45);
+    for (const pk of this.level.pickups) {
+      if (pk.kind === 'overcharge' || pk.kind === 'velocity') {
+        const prism = new THREE.Mesh(prismGeo, prismMat);
+        prism.position.copy(pk.position).add(new THREE.Vector3(0, 1.9, 0));
+        this.levelGroup.add(prism);
+        this.animatedPrisms.push(prism);
+      }
     }
 
     // Teleporters
@@ -824,22 +866,21 @@ export class GameWorld {
       this.camera.updateProjectionMatrix();
     }
 
+    this.animTime += dt;
+    for (let i = 0; i < this.animatedPrisms.length; i++) {
+      const pr = this.animatedPrisms[i];
+      pr.rotation.y = this.animTime * 1.4 + i;
+      pr.rotation.x = Math.sin(this.animTime * 1.1 + i) * 0.35;
+    }
+
     const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
-    this.viewmodel.update(dt, horizSpeed, this.player.grounded, this.player.zoomed);
+    this.viewmodel.update(dt, horizSpeed, this.player.grounded, this.player.zoomed, input.lookDeltaX, input.lookDeltaY);
 
     if (this.hitMarkerTimer > 0) this.hitMarkerTimer -= dt;
     if (this.announcementTimer > 0) this.announcementTimer -= dt;
 
-    // Render with retro pixel scale
-    if (this.settings.pixelScale < 0.99 && this.renderTarget) {
-      this.renderer.setRenderTarget(this.renderTarget);
-      this.renderer.render(this.scene, this.camera);
-      this.renderer.setRenderTarget(null);
-      this.renderer.render(this.postScene, this.postCam);
-    } else {
-      this.renderer.setRenderTarget(null);
-      this.renderer.render(this.scene, this.camera);
-    }
+    // Render with ACES Filmic + UnrealBloomPass (or direct on Low quality)
+    this.composer.render();
 
     const def = WEAPONS[this.player.currentWeapon];
     const scores: ScoreEntry[] = [

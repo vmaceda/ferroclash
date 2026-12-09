@@ -79,12 +79,14 @@ export interface LevelData {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number; killY: number };
 }
 
+export type QualityTier = 'low' | 'medium' | 'high';
+
 export interface GameSettings {
   fov: number;
   mouseSensitivity: number;
   gamepadSensitivity: number;
   touchSensitivity: number;
-  pixelScale: number; // 0.5, 0.75, 1.0
+  quality: QualityTier;
   mobileControls: 'auto' | 'on' | 'off';
   mobileAutoFire: boolean;
   aimAssistStrength: number; // 0..1

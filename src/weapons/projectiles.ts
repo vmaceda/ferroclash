@@ -175,7 +175,10 @@ export class ProjectileSystem {
       kind === 'cleaver' || kind === 'cleaver_exp'
         ? new THREE.CylinderGeometry(size, size, 0.06, 10)
         : new THREE.SphereGeometry(size, 8, 8);
-    const mat = new THREE.MeshBasicMaterial({ color });
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(color).multiplyScalar(1.6),
+      toneMapped: false,
+    });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(pos);
     this.scene.add(mesh);
