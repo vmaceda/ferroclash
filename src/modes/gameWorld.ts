@@ -1,0 +1,973 @@
+import * as THREE from 'three';
+import { soundEngine } from '../engine/audio';
+import { InputManager, InputState } from '../engine/input';
+import { raycastBlocks } from '../engine/physics';
+import {
+  Augment,
+  GameModeType,
+  GameSettings,
+  KillFeedEntry,
+  LevelData,
+  ScoreEntry,
+  Team,
+} from '../engine/types';
+import { BotEntity } from '../entities/bot';
+import { GoreSystem } from '../entities/gore';
+import { Player } from '../entities/player';
+import { generateLevel } from '../procgen/levels';
+import { ArchetypeId, getPickupTexture } from '../procgen/sprites';
+import { createProceduralMaterials, TextureSet } from '../procgen/textures';
+import { DamageableTarget, ProjectileSystem } from '../weapons/projectiles';
+import { WeaponViewmodel } from '../weapons/viewmodel';
+import { WEAPONS } from '../weapons/weapons';
+
+export const AUGMENTS_POOL: Augment[] = [
+  {
+    id: 'blast_radius',
+    name: 'THERMOBARIC CORES',
+    description: '+25% Explosive Splash Radius on all AoE weapons',
+    apply: (s) => { s.splashRadiusMult += 0.25; },
+  },
+  {
+    id: 'overclock',
+    name: 'HYPER-ACTUATORS',
+    description: '+20% Fire Rate across all 7 weapons',
+    apply: (s) => { s.fireRateMult += 0.2; },
+  },
+  {
+    id: 'vampiric',
+    name: 'BLOOD-SIPHON ARMOR',
+    description: 'Heal +15 HP on every enemy gib/kill',
+    apply: (s) => { s.vampiricHeal += 15; },
+  },
+  {
+    id: 'air_dodge',
+    name: 'THRUSTER PACK',
+    description: '+1 Mid-Air Dodge charge & +12% Move Speed',
+    apply: (s) => {
+      s.airDodgeCharges += 1;
+      s.moveSpeedMult += 0.12;
+    },
+  },
+  {
+    id: 'heavy_caliber',
+    name: 'DEPLETED FERRO-SLUGS',
+    description: '+22% Weapon Damage & +25 Max Health',
+    apply: (s) => {
+      s.damageMult += 0.22;
+      s.maxHealthBonus += 25;
+    },
+  },
+];
+
+export interface HUDState {
+  health: number;
+  maxHealth: number;
+  armor: number;
+  weaponName: string;
+  weaponSlot: number;
+  ammo: number;
+  maxAmmo: number;
+  hydraChambered: number;
+  zoomed: boolean;
+  overcharge: number;
+  velocity: number;
+  mode: GameModeType;
+  stage: number;
+  enemiesRemaining: number;
+  extractionReady: boolean;
+  redScore: number;
+  blueScore: number;
+  fragLimit: number;
+  carryingFlag: Team;
+  hitMarker: number; // 0 none, 1 hit, 2 kill
+  damageFlash: number;
+  killFeed: KillFeedEntry[];
+  scores: ScoreEntry[];
+  announcement: string;
+  matchOver: boolean;
+  winnerText: string;
+  stageCleared: boolean;
+  usingGamepad: boolean;
+  usingTouch: boolean;
+}
+
+export class GameWorld {
+  public scene = new THREE.Scene();
+  public camera = new THREE.PerspectiveCamera(90, window.innerWidth / window.innerHeight, 0.1, 220);
+  public renderer: THREE.WebGLRenderer;
+  public player = new Player();
+  public input = new InputManager();
+
+  private materials: TextureSet;
+  private levelGroup = new THREE.Group();
+  private gore: GoreSystem;
+  private projectiles: ProjectileSystem;
+  private viewmodel: WeaponViewmodel;
+
+  public level!: LevelData;
+  public bots: BotEntity[] = [];
+  private killFeed: KillFeedEntry[] = [];
+  private nextKillId = 1;
+
+  public mode: GameModeType = 'gauntlet';
+  public seed = 'IRON-99';
+  public stage = 1;
+  public redScore = 0;
+  public blueScore = 0;
+  public fragLimit = 25;
+  public ctfLimit = 3;
+  public matchOver = false;
+  public winnerText = '';
+  public stageCleared = false;
+  public paused = false;
+
+  private redFlagMesh?: THREE.Mesh;
+  private blueFlagMesh?: THREE.Mesh;
+  private extractionMesh?: THREE.Mesh;
+  private redFlagDroppedPos: THREE.Vector3 | null = null;
+  private blueFlagDroppedPos: THREE.Vector3 | null = null;
+
+  private hitMarkerTimer = 0;
+  private hitMarkerKind = 0;
+  private announcementText = '';
+  private announcementTimer = 0;
+  private firstBloodDone = false;
+
+  // Low-res retro pixelation target
+  private renderTarget: THREE.WebGLRenderTarget | null = null;
+  private postScene = new THREE.Scene();
+  private postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private postQuad: THREE.Mesh;
+
+  constructor(container: HTMLElement, public settings: GameSettings) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    container.appendChild(this.renderer.domElement);
+
+    this.input.attach(this.renderer.domElement);
+
+    this.scene.background = new THREE.Color(0x0b0c12);
+    this.scene.fog = new THREE.FogExp2(0x0b0c12, 0.012);
+    this.scene.add(this.camera);
+    this.scene.add(this.levelGroup);
+
+    // Lighting
+    const hemi = new THREE.HemisphereLight(0x8899bb, 0x221818, 0.9);
+    this.scene.add(hemi);
+    const dir = new THREE.DirectionalLight(0xffeedd, 0.85);
+    dir.position.set(25, 45, 20);
+    this.scene.add(dir);
+
+    this.materials = createProceduralMaterials();
+    this.gore = new GoreSystem(this.scene);
+    this.projectiles = new ProjectileSystem(this.scene, this.gore);
+    this.viewmodel = new WeaponViewmodel(this.camera);
+
+    // Post quad for pixelation
+    const qMat = new THREE.MeshBasicMaterial({ map: null });
+    this.postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), qMat);
+    this.postScene.add(this.postQuad);
+    this.rebuildRenderTarget();
+
+    window.addEventListener('resize', () => this.onResize());
+  }
+
+  rebuildRenderTarget(): void {
+    const w = Math.max(160, Math.floor(window.innerWidth * this.settings.pixelScale));
+    const h = Math.max(120, Math.floor(window.innerHeight * this.settings.pixelScale));
+    if (this.renderTarget) this.renderTarget.dispose();
+    this.renderTarget = new THREE.WebGLRenderTarget(w, h, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+    });
+    (this.postQuad.material as THREE.MeshBasicMaterial).map = this.renderTarget.texture;
+  }
+
+  private onResize(): void {
+    this.camera.aspect = window.innerWidth / window.innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.rebuildRenderTarget();
+  }
+
+  startMatch(mode: GameModeType, seed: string, stage = 1): void {
+    this.mode = mode;
+    this.seed = seed;
+    this.stage = stage;
+    this.redScore = 0;
+    this.blueScore = 0;
+    this.matchOver = false;
+    this.winnerText = '';
+    this.stageCleared = false;
+    this.firstBloodDone = false;
+    this.killFeed = [];
+    if (stage === 1) {
+      this.player.kills = 0;
+      this.player.deaths = 0;
+      this.player.augments = {
+        damageMult: 1.0,
+        fireRateMult: 1.0,
+        splashRadiusMult: 1.0,
+        moveSpeedMult: 1.0,
+        maxHealthBonus: 0,
+        vampiricHeal: 0,
+        airDodgeCharges: 0,
+      };
+    }
+
+    this.loadLevel();
+    soundEngine.startMusic();
+  }
+
+  private loadLevel(): void {
+    // Cleanup old
+    for (const b of this.bots) b.destroy(this.scene);
+    this.bots = [];
+    this.gore.clear();
+    this.projectiles.clear();
+    while (this.levelGroup.children.length > 0) {
+      this.levelGroup.remove(this.levelGroup.children[0]);
+    }
+    this.redFlagMesh = undefined;
+    this.blueFlagMesh = undefined;
+    this.extractionMesh = undefined;
+    this.redFlagDroppedPos = null;
+    this.blueFlagDroppedPos = null;
+
+    this.level = generateLevel(this.mode, this.seed, this.stage);
+
+    // Build 3D geometry
+    for (const b of this.level.blocks) {
+      const w = b.maxX - b.minX;
+      const h = b.maxY - b.minY;
+      const d = b.maxZ - b.minZ;
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mat = this.materials[b.material ?? 'steel'];
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2);
+      this.levelGroup.add(mesh);
+    }
+
+    // Jump pads
+    for (const jp of this.level.jumpPads) {
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(jp.radius, jp.radius, 0.2, 12), this.materials.jumpPad);
+      pad.position.copy(jp.position);
+      this.levelGroup.add(pad);
+      const light = new THREE.PointLight(0x00ffcc, 2.5, 8);
+      light.position.copy(jp.position).add(new THREE.Vector3(0, 1.0, 0));
+      this.levelGroup.add(light);
+    }
+
+    // Teleporters
+    for (const tp of this.level.teleporters) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.4, 0.18, 8, 16),
+        new THREE.MeshBasicMaterial({ color: tp.color })
+      );
+      ring.position.copy(tp.position).add(new THREE.Vector3(0, 1.5, 0));
+      this.levelGroup.add(ring);
+    }
+
+    // Pickups
+    for (const pk of this.level.pickups) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: getPickupTexture(pk.kind),
+        transparent: true,
+        alphaTest: 0.4,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), mat);
+      mesh.position.copy(pk.position);
+      this.levelGroup.add(mesh);
+      pk.mesh = mesh;
+    }
+
+    // Extraction Portal (Gauntlet)
+    if (this.level.extractionPos) {
+      const portal = new THREE.Mesh(
+        new THREE.TorusGeometry(2.1, 0.25, 10, 20),
+        new THREE.MeshBasicMaterial({ color: 0x334155 })
+      );
+      portal.position.copy(this.level.extractionPos).add(new THREE.Vector3(0, 1.4, 0));
+      this.levelGroup.add(portal);
+      this.extractionMesh = portal;
+    }
+
+    // CTF Flags
+    if (this.mode === 'ctf' && this.level.redFlagPos && this.level.blueFlagPos) {
+      this.redFlagMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 2.6, 0.2),
+        new THREE.MeshBasicMaterial({ color: 0xef4444 })
+      );
+      this.redFlagMesh.position.copy(this.level.redFlagPos).add(new THREE.Vector3(0, 1.5, 0));
+      this.levelGroup.add(this.redFlagMesh);
+
+      this.blueFlagMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 2.6, 0.2),
+        new THREE.MeshBasicMaterial({ color: 0x3b82f6 })
+      );
+      this.blueFlagMesh.position.copy(this.level.blueFlagPos).add(new THREE.Vector3(0, 1.5, 0));
+      this.levelGroup.add(this.blueFlagMesh);
+    }
+
+    // Spawn Player
+    const playerTeam: Team = this.mode === 'ctf' ? 'blue' : 'none';
+    const pSpawn =
+      this.level.spawns.find((s) => s.team === playerTeam) ?? this.level.spawns[0];
+    this.player.resetForSpawn(pSpawn.position, pSpawn.yaw, playerTeam);
+    this.viewmodel.setWeapon(this.player.currentWeapon);
+
+    // Spawn Enemies or Bots
+    if (this.mode === 'gauntlet') {
+      const archetypes: ArchetypeId[] = ['trooper', 'shredder', 'bastion', 'wraith'];
+      const count = 8 + this.stage * 4;
+      for (let i = 0; i < count; i++) {
+        const wp = this.level.waypoints[Math.min(this.level.waypoints.length - 1, 1 + (i % Math.max(1, this.level.waypoints.length - 1)))];
+        const arch = archetypes[(i + this.stage) % archetypes.length];
+        const bot = new BotEntity(`enemy_${i}`, arch.toUpperCase(), arch, 'red', false, this.scene);
+        const offset = new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6);
+        bot.spawnAt(wp.position.clone().add(offset));
+        this.bots.push(bot);
+      }
+      this.showAnnouncement(`STAGE ${this.stage} — ELIMINATE HOSTILES`);
+    } else if (this.mode === 'deathmatch') {
+      const names = ['KHORN', 'VALKYR', 'SLAG-9', 'REAPER', 'VORTEX', 'IRONCLAD'];
+      const archs: ArchetypeId[] = ['gladiator_red', 'gladiator_gold', 'gladiator_blue', 'bastion'];
+      for (let i = 0; i < 6; i++) {
+        const sp = this.level.spawns[i % this.level.spawns.length];
+        const bot = new BotEntity(`bot_${i}`, names[i], archs[i % archs.length], 'none', true, this.scene);
+        bot.spawnAt(sp.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3)), sp.yaw);
+        this.bots.push(bot);
+      }
+      this.showAnnouncement('DEATHMATCH — 25 FRAGS TO WIN');
+    } else if (this.mode === 'ctf') {
+      const redNames = ['RED-APEX', 'RED-FANG', 'RED-MAUL'];
+      const blueNames = ['BLUE-AEGIS', 'BLUE-BOLT'];
+      for (let i = 0; i < 3; i++) {
+        const sp = this.level.spawns.filter((s) => s.team === 'red')[i % 3];
+        const bot = new BotEntity(`red_${i}`, redNames[i], 'gladiator_red', 'red', true, this.scene);
+        bot.spawnAt(sp.position, sp.yaw);
+        this.bots.push(bot);
+      }
+      for (let i = 0; i < 2; i++) {
+        const sp = this.level.spawns.filter((s) => s.team === 'blue')[i % 2];
+        const bot = new BotEntity(`blue_${i}`, blueNames[i], 'gladiator_blue', 'blue', true, this.scene);
+        bot.spawnAt(sp.position, sp.yaw);
+        this.bots.push(bot);
+      }
+      this.showAnnouncement('CAPTURE THE FLAG — 3 CAPTURES');
+    }
+  }
+
+  private showAnnouncement(text: string): void {
+    this.announcementText = text;
+    this.announcementTimer = 2.4;
+    soundEngine.announce(text);
+  }
+
+  private registerKill(killerId: string, victimId: string, weaponLabel: string): void {
+    const killerBot = this.bots.find((b) => b.id === killerId);
+    const victimBot = this.bots.find((b) => b.id === victimId);
+
+    const killerName = killerId === 'player' ? 'YOU' : killerBot?.name ?? 'ARENA';
+    const victimName = victimId === 'player' ? 'YOU' : victimBot?.name ?? 'HOSTILE';
+    const killerTeam: Team = killerId === 'player' ? this.player.team : killerBot?.team ?? 'none';
+    const victimTeam: Team = victimId === 'player' ? this.player.team : victimBot?.team ?? 'none';
+
+    if (killerId === 'player' && victimId !== 'player') {
+      this.player.kills++;
+      this.player.killStreak++;
+      if (this.player.augments.vampiricHeal > 0) {
+        this.player.health = Math.min(this.player.maxHealth, this.player.health + this.player.augments.vampiricHeal);
+      }
+
+      const now = performance.now();
+      if (now - this.player.lastKillTime < 4000) {
+        this.player.multiKillCount++;
+      } else {
+        this.player.multiKillCount = 1;
+      }
+      this.player.lastKillTime = now;
+
+      if (!this.firstBloodDone) {
+        this.firstBloodDone = true;
+        this.showAnnouncement('FIRST BLOOD!');
+      } else if (this.player.multiKillCount === 2) {
+        this.showAnnouncement('DOUBLE KILL!');
+      } else if (this.player.multiKillCount === 3) {
+        this.showAnnouncement('MULTI KILL!');
+      } else if (this.player.multiKillCount === 4) {
+        this.showAnnouncement('MEGA KILL!');
+      } else if (this.player.multiKillCount >= 5) {
+        this.showAnnouncement('MONSTER KILL!');
+      } else if (this.player.killStreak === 10) {
+        this.showAnnouncement('GODLIKE!');
+      }
+
+      this.hitMarkerKind = 2;
+      this.hitMarkerTimer = 0.25;
+      soundEngine.playHitMarker(true);
+    } else if (killerBot && victimId !== killerId) {
+      killerBot.kills++;
+    }
+
+    if (this.mode === 'deathmatch') {
+      if (this.player.kills >= this.fragLimit) {
+        this.matchOver = true;
+        this.winnerText = 'VICTORY — ARENA CHAMPION!';
+      } else if (killerBot && killerBot.kills >= this.fragLimit) {
+        this.matchOver = true;
+        this.winnerText = `${killerBot.name} WINS THE MATCH!`;
+      }
+    }
+
+    this.killFeed.unshift({
+      id: this.nextKillId++,
+      killer: killerName,
+      victim: victimName,
+      weapon: weaponLabel,
+      killerTeam,
+      victimTeam,
+      timestamp: performance.now(),
+    });
+    if (this.killFeed.length > 5) this.killFeed.pop();
+  }
+
+  private applySmartAssist(
+    input: InputState,
+    eye: THREE.Vector3,
+    lookDir: THREE.Vector3,
+    dt: number
+  ): { aimDir: THREE.Vector3; autoFireReady: boolean } {
+    const useAssist = input.usingTouch || input.usingGamepad;
+    let bestDir = lookDir.clone();
+    let autoFireReady = false;
+
+    if (!useAssist && !this.settings.mobileAutoFire) {
+      return { aimDir: bestDir, autoFireReady: false };
+    }
+
+    const assistCone = input.usingTouch ? 0.24 : 0.16; // radians
+    let bestDot = Math.cos(assistCone);
+    let bestTargetDir: THREE.Vector3 | null = null;
+
+    for (const b of this.bots) {
+      if (!b.alive) continue;
+      if (this.player.team !== 'none' && b.team === this.player.team) continue;
+      const toB = b.getCenter().sub(eye);
+      const dist = toB.length();
+      if (dist > 45) continue;
+      toB.normalize();
+      const dot = lookDir.dot(toB);
+      if (dot > bestDot) {
+        const hit = raycastBlocks(eye, toB, dist, this.level.blocks);
+        if (!hit || hit.distance >= dist - 0.8) {
+          bestDot = dot;
+          bestTargetDir = toB;
+        }
+      }
+    }
+
+    if (bestTargetDir) {
+      // Look Assist: gently pull camera toward visible target in cone
+      if (input.usingTouch && this.settings.lookAssistStrength > 0.01) {
+        const targetYaw = Math.atan2(-bestTargetDir.x, -bestTargetDir.z);
+        let diffYaw = targetYaw - this.player.yaw;
+        while (diffYaw > Math.PI) diffYaw -= Math.PI * 2;
+        while (diffYaw < -Math.PI) diffYaw += Math.PI * 2;
+
+        const targetPitch = Math.asin(Math.max(-0.98, Math.min(0.98, bestTargetDir.y)));
+        const diffPitch = targetPitch - this.player.pitch;
+
+        const pull = Math.min(1, dt * 6.5 * this.settings.lookAssistStrength);
+        this.player.yaw += diffYaw * pull;
+        this.player.pitch += diffPitch * pull;
+      }
+
+      // Aim Assist: bullet magnetism toward target
+      const mag = this.settings.aimAssistStrength;
+      if (mag > 0.01) {
+        bestDir.lerp(bestTargetDir, 0.72 * mag).normalize();
+      }
+
+      if (bestDot > Math.cos(0.11)) {
+        autoFireReady = true;
+      }
+    } else if (input.usingTouch && this.settings.lookAssistStrength > 0.01) {
+      // Subtle horizon leveling on mobile so players never get stuck staring at floor/ceiling
+      this.player.pitch = THREE.MathUtils.lerp(this.player.pitch, 0, Math.min(1, dt * 0.7 * this.settings.lookAssistStrength));
+    }
+
+    return { aimDir: bestDir, autoFireReady };
+  }
+
+  private handlePlayerWeapons(input: InputState, aimDir: THREE.Vector3, autoFireReady: boolean, targets: DamageableTarget[], dt: number): void {
+    const p = this.player;
+    const wId = p.currentWeapon;
+    const def = WEAPONS[wId];
+    const dmgMult = p.augments.damageMult * (p.overchargeTimer > 0 ? 2.0 : 1.0);
+    const rateMult = p.augments.fireRateMult * (p.overchargeTimer > 0 ? 1.35 : 1.0);
+
+    const eye = p.getEyePosition();
+    const spawnPos = eye.clone().addScaledVector(aimDir, 0.75);
+
+    // Hydra-6 Alt-Fire hold-to-load up to 6 rockets
+    if (wId === 'hydra') {
+      if (input.altFireHeld && p.hydraChambered < 6 && p.ammo.hydra > p.hydraChambered) {
+        p.hydraChargeTimer -= dt;
+        if (p.hydraChargeTimer <= 0) {
+          p.hydraChambered++;
+          p.hydraChargeTimer = 0.24 / rateMult;
+          soundEngine.playHydraLoad(p.hydraChambered);
+        }
+      }
+      if (input.altFireJustReleased && p.hydraChambered > 0) {
+        const count = p.hydraChambered;
+        p.hydraChambered = 0;
+        p.ammo.hydra = Math.max(0, p.ammo.hydra - count);
+        p.fireCooldown = 0.65 / rateMult;
+        soundEngine.playWeaponFire('hydra', true);
+        this.viewmodel.triggerFire(true);
+        const right = new THREE.Vector3().crossVectors(aimDir, new THREE.Vector3(0, 1, 0)).normalize();
+        const up = new THREE.Vector3().crossVectors(right, aimDir).normalize();
+
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2;
+          const spread = count === 1 ? 0 : 0.06;
+          const dir = aimDir
+            .clone()
+            .addScaledVector(right, Math.cos(ang) * spread)
+            .addScaledVector(up, Math.sin(ang) * spread)
+            .normalize();
+          this.projectiles.spawnProjectile('rocket', 'player', p.team, 'Hydra-6 Salvo', spawnPos, dir.multiplyScalar(34), dmgMult, p.augments.splashRadiusMult);
+        }
+        return;
+      }
+    }
+
+    const wantPrimary = input.fireHeld || (input.usingTouch && this.settings.mobileAutoFire && autoFireReady);
+
+    if (wantPrimary && p.fireCooldown <= 0 && p.ammo[wId] >= def.ammoPerShot) {
+      p.ammo[wId] -= def.ammoPerShot;
+      p.fireCooldown = def.primaryCooldown / rateMult;
+      soundEngine.playWeaponFire(wId, false);
+      this.viewmodel.triggerFire(wId === 'hydra' || wId === 'railgun' || wId === 'singularity');
+      if (input.usingGamepad) this.input.rumble(70, 0.3, 0.6);
+
+      if (wId === 'hydra') {
+        this.projectiles.spawnProjectile('rocket', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(36), dmgMult, p.augments.splashRadiusMult);
+      } else if (wId === 'shredder') {
+        for (let i = 0; i < 10; i++) {
+          const d = aimDir.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.22, (Math.random() - 0.5) * 0.16, (Math.random() - 0.5) * 0.22)).normalize();
+          this.projectiles.spawnProjectile('shard', 'player', p.team, def.name, spawnPos, d.multiplyScalar(42), dmgMult, p.augments.splashRadiusMult);
+        }
+      } else if (wId === 'prism') {
+        const res = this.projectiles.fireHitscan(eye, aimDir, 90, 0x00e5ff, 44 * dmgMult, 12, false, 'player', p.team, def.name, this.level.blocks, targets, true);
+        if (res.hitEnemy) {
+          this.hitMarkerKind = res.killedEnemy ? 2 : 1;
+          this.hitMarkerTimer = 0.16;
+          if (!res.killedEnemy) soundEngine.playHitMarker(false);
+        }
+      } else if (wId === 'cleaver') {
+        this.projectiles.spawnProjectile('cleaver', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(38), dmgMult, p.augments.splashRadiusMult);
+      } else if (wId === 'sludge') {
+        this.projectiles.spawnProjectile('sludge', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(25).add(new THREE.Vector3(0, 3, 0)), dmgMult, p.augments.splashRadiusMult);
+      } else if (wId === 'railgun') {
+        const res = this.projectiles.fireHitscan(eye, aimDir, 150, 0xa855f7, 95 * dmgMult, 16, true, 'player', p.team, def.name, this.level.blocks, targets, false);
+        if (res.hitEnemy) {
+          this.hitMarkerKind = res.killedEnemy ? 2 : 1;
+          this.hitMarkerTimer = 0.2;
+          if (!res.killedEnemy) soundEngine.playHitMarker(false);
+        }
+      } else if (wId === 'singularity') {
+        this.projectiles.spawnProjectile('singularity', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(14), dmgMult, p.augments.splashRadiusMult);
+      }
+      return;
+    }
+
+    // Alternate Fire (non-hydra)
+    if (input.altFireJustPressed && wId !== 'hydra' && p.fireCooldown <= 0) {
+      if (wId === 'railgun') {
+        p.zoomed = !p.zoomed;
+        p.fireCooldown = def.altCooldown;
+        return;
+      }
+      if (p.ammo[wId] < def.altAmmoCost) return;
+      p.ammo[wId] -= def.altAmmoCost;
+      p.fireCooldown = def.altCooldown / rateMult;
+      soundEngine.playWeaponFire(wId, true);
+      this.viewmodel.triggerFire(true);
+
+      if (wId === 'shredder') {
+        this.projectiles.spawnProjectile('canister', 'player', p.team, 'Shrapnel Canister', spawnPos, aimDir.clone().multiplyScalar(28).add(new THREE.Vector3(0, 4, 0)), dmgMult, p.augments.splashRadiusMult);
+      } else if (wId === 'prism') {
+        this.projectiles.spawnProjectile('prism_orb', 'player', p.team, 'Resonance Orb', spawnPos, aimDir.clone().multiplyScalar(15), dmgMult, p.augments.splashRadiusMult);
+      } else if (wId === 'cleaver') {
+        this.projectiles.spawnProjectile('cleaver_exp', 'player', p.team, 'Explosive Cleaver', spawnPos, aimDir.clone().multiplyScalar(32), dmgMult, p.augments.splashRadiusMult);
+      } else if (wId === 'sludge') {
+        this.projectiles.spawnProjectile('sludge_mega', 'player', p.team, 'Mega Sludge', spawnPos, aimDir.clone().multiplyScalar(22).add(new THREE.Vector3(0, 4, 0)), dmgMult, p.augments.splashRadiusMult);
+      } else if (wId === 'singularity') {
+        // Gravity Repulsor Pulse: launch all enemies in front skyward!
+        for (const t of targets) {
+          if (!t.alive || t.id === 'player') continue;
+          const dist = t.center.distanceTo(eye);
+          if (dist < 16) {
+            const push = t.center.clone().sub(eye).normalize();
+            push.y = 1.1;
+            push.normalize().multiplyScalar(22);
+            t.applyDamage(25 * dmgMult, push, 'player', 'Gravity Repulsor');
+          }
+        }
+      }
+    }
+  }
+
+  update(dt: number): HUDState {
+    const input = this.input.poll(dt, this.settings);
+    if (input.pausePressed && !this.matchOver && !this.stageCleared) {
+      this.paused = !this.paused;
+      if (this.paused) this.input.exitPointerLock();
+    }
+
+    if (!this.paused && !this.matchOver && !this.stageCleared) {
+      const prevWeapon = this.player.currentWeapon;
+      this.player.update(dt, input, this.level.blocks, this.level.jumpPads, this.level.teleporters);
+      if (this.player.currentWeapon !== prevWeapon) {
+        this.viewmodel.setWeapon(this.player.currentWeapon);
+      }
+
+      // Void kill check
+      if (this.player.alive && this.player.pos.y < this.level.bounds.killY) {
+        this.player.takeDamage(999);
+        this.registerKill('void', 'player', 'VOID');
+      }
+
+      // Respawn player in DM/CTF
+      if (!this.player.alive && this.player.respawnTimer <= 0) {
+        if (this.mode === 'gauntlet') {
+          this.matchOver = true;
+          this.winnerText = `FALLEN ON STAGE ${this.stage}`;
+        } else {
+          const spList = this.level.spawns.filter((s) => this.player.team === 'none' || s.team === this.player.team);
+          const sp = spList[Math.floor(Math.random() * spList.length)] ?? this.level.spawns[0];
+          this.player.resetForSpawn(sp.position, sp.yaw, this.player.team);
+        }
+      }
+
+      // Build damageable targets list
+      const targets: DamageableTarget[] = [
+        {
+          id: 'player',
+          team: this.player.team,
+          alive: this.player.alive,
+          pos: this.player.pos,
+          center: this.player.pos.clone().add(new THREE.Vector3(0, 0.9, 0)),
+          headPos: this.player.getEyePosition(),
+          radius: this.player.radius,
+          height: this.player.height,
+          applyDamage: (amt, kb, ownerId, wLabel) => {
+            const died = this.player.takeDamage(amt, kb);
+            if (died) {
+              if (this.player.carryingFlag !== 'none') {
+                if (this.player.carryingFlag === 'red') this.redFlagDroppedPos = this.player.pos.clone();
+                if (this.player.carryingFlag === 'blue') this.blueFlagDroppedPos = this.player.pos.clone();
+                this.player.carryingFlag = 'none';
+              }
+              this.registerKill(ownerId, 'player', wLabel);
+            }
+          },
+        },
+        ...this.bots.map((b) => ({
+          id: b.id,
+          team: b.team,
+          alive: b.alive,
+          pos: b.pos,
+          center: b.getCenter(),
+          headPos: b.getHeadPos(),
+          radius: b.radius,
+          height: b.height,
+          applyPull: (v: THREE.Vector3) => { b.vel.add(v); },
+          applyDamage: (amt: number, kb: THREE.Vector3, ownerId: string, wLabel: string) => {
+            const died = b.takeDamage(amt, kb);
+            if (ownerId === 'player' && !died) {
+              this.hitMarkerKind = 1;
+              this.hitMarkerTimer = 0.14;
+              soundEngine.playHitMarker(false);
+            }
+            if (died) {
+              soundEngine.playGib();
+              this.gore.spawnGibExplosion(b.pos, 14);
+              if (b.carryingFlag !== 'none') {
+                if (b.carryingFlag === 'red') this.redFlagDroppedPos = b.pos.clone();
+                if (b.carryingFlag === 'blue') this.blueFlagDroppedPos = b.pos.clone();
+                b.carryingFlag = 'none';
+              }
+              this.registerKill(ownerId, b.id, wLabel);
+            }
+          },
+        })),
+      ];
+
+      // Assist & Weapons
+      const eye = this.player.getEyePosition();
+      const lookDir = this.player.getLookDirection();
+      const { aimDir, autoFireReady } = this.applySmartAssist(input, eye, lookDir, dt);
+      if (this.player.alive) {
+        this.handlePlayerWeapons(input, aimDir, autoFireReady, targets, dt);
+      }
+
+      // Update Bots
+      const aiTargets = [
+        { id: 'player', pos: this.player.pos, team: this.player.team, alive: this.player.alive },
+        ...this.bots.map((b) => ({ id: b.id, pos: b.pos, team: b.team, alive: b.alive })),
+      ];
+
+      for (const bot of this.bots) {
+        if (!bot.alive && bot.isBotPlayer && bot.respawnTimer <= 0) {
+          const spList = this.level.spawns.filter((s) => bot.team === 'none' || s.team === bot.team);
+          const sp = spList[Math.floor(Math.random() * spList.length)] ?? this.level.spawns[0];
+          bot.spawnAt(sp.position, sp.yaw);
+        }
+
+        let objPos: THREE.Vector3 | null = null;
+        if (this.mode === 'ctf' && this.level.redFlagPos && this.level.blueFlagPos) {
+          if (bot.carryingFlag !== 'none') {
+            objPos = bot.team === 'red' ? this.level.redFlagPos : this.level.blueFlagPos;
+          } else if (Math.random() < 0.65) {
+            objPos = bot.team === 'red' ? (this.blueFlagDroppedPos ?? this.level.blueFlagPos) : (this.redFlagDroppedPos ?? this.level.redFlagPos);
+          }
+        }
+
+        bot.updateAI(dt, this.level.blocks, this.level.jumpPads, this.level.waypoints, aiTargets, objPos, (origin, dir, shooter) => {
+          this.projectiles.spawnProjectile('enemy_bolt', shooter.id, shooter.team, 'Plasma Bolt', origin, dir.multiplyScalar(28), 1.0, 1.0);
+        });
+        bot.updateSprite(this.camera.position, dt);
+      }
+
+      // Projectiles & Gore
+      this.projectiles.update(dt, this.level.blocks, targets);
+      this.gore.update(dt, this.level.blocks, this.camera.position);
+
+      // Pickups
+      for (const pk of this.level.pickups) {
+        if (pk.cooldown > 0) {
+          pk.cooldown -= dt;
+          if (pk.mesh) pk.mesh.visible = pk.cooldown <= 0;
+          continue;
+        }
+        if (pk.mesh) {
+          pk.mesh.visible = true;
+          pk.mesh.lookAt(this.camera.position);
+        }
+        if (this.player.alive && this.player.pos.distanceTo(pk.position) < 1.8) {
+          let taken = false;
+          if (pk.kind === 'health' && this.player.health < this.player.maxHealth) {
+            this.player.health = Math.min(this.player.maxHealth, this.player.health + 35);
+            taken = true;
+          } else if (pk.kind === 'armor' && this.player.armor < this.player.maxArmor) {
+            this.player.armor = Math.min(this.player.maxArmor, this.player.armor + 50);
+            taken = true;
+          } else if (pk.kind === 'ammo') {
+            for (const k of Object.keys(this.player.ammo) as (keyof typeof this.player.ammo)[]) {
+              this.player.ammo[k] = Math.min(WEAPONS[k].maxAmmo, this.player.ammo[k] + Math.ceil(WEAPONS[k].maxAmmo * 0.35));
+            }
+            taken = true;
+          } else if (pk.kind === 'overcharge') {
+            this.player.overchargeTimer = 15;
+            this.showAnnouncement('OVERCHARGE — 2X DAMAGE!');
+            taken = true;
+          } else if (pk.kind === 'velocity') {
+            this.player.velocityTimer = 15;
+            this.showAnnouncement('VELOCITY BOOST!');
+            taken = true;
+          }
+          if (taken) {
+            pk.cooldown = pk.respawnTime;
+            if (pk.mesh) pk.mesh.visible = false;
+            soundEngine.playPickup();
+          }
+        }
+      }
+
+      // Gauntlet Extraction check
+      const aliveEnemies = this.bots.filter((b) => b.alive).length;
+      if (this.mode === 'gauntlet' && this.extractionMesh && this.level.extractionPos) {
+        this.extractionMesh.rotation.z += dt * (aliveEnemies === 0 ? 3.5 : 0.6);
+        (this.extractionMesh.material as THREE.MeshBasicMaterial).color.setHex(aliveEnemies === 0 ? 0x00ffcc : 0x334155);
+        if (aliveEnemies === 0 && this.player.pos.distanceTo(this.level.extractionPos) < 2.8) {
+          this.stageCleared = true;
+          this.input.exitPointerLock();
+          soundEngine.announce('STAGE CLEARED!');
+        }
+      }
+
+      // CTF Flag Logic
+      if (this.mode === 'ctf' && this.level.redFlagPos && this.level.blueFlagPos) {
+        this.updateCTF();
+      }
+    }
+
+    // Camera transform + FOV + Shake
+    const eye = this.player.getEyePosition();
+    const shakeX = (Math.random() - 0.5) * this.player.screenShake * 0.35;
+    const shakeY = (Math.random() - 0.5) * this.player.screenShake * 0.35;
+    this.camera.position.set(eye.x + shakeX, eye.y + shakeY, eye.z);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.y = this.player.yaw;
+    this.camera.rotation.x = this.player.pitch;
+
+    const targetFov = (this.player.zoomed ? 38 : this.settings.fov) + this.player.fovKick;
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 14));
+      this.camera.updateProjectionMatrix();
+    }
+
+    const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
+    this.viewmodel.update(dt, horizSpeed, this.player.grounded, this.player.zoomed);
+
+    if (this.hitMarkerTimer > 0) this.hitMarkerTimer -= dt;
+    if (this.announcementTimer > 0) this.announcementTimer -= dt;
+
+    // Render with retro pixel scale
+    if (this.settings.pixelScale < 0.99 && this.renderTarget) {
+      this.renderer.setRenderTarget(this.renderTarget);
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.postScene, this.postCam);
+    } else {
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.scene, this.camera);
+    }
+
+    const def = WEAPONS[this.player.currentWeapon];
+    const scores: ScoreEntry[] = [
+      { id: 'player', name: 'YOU', team: this.player.team, kills: this.player.kills, deaths: this.player.deaths, isPlayer: true },
+      ...this.bots.filter((b) => b.isBotPlayer).map((b) => ({
+        id: b.id, name: b.name, team: b.team, kills: b.kills, deaths: b.deaths, isPlayer: false,
+      })),
+    ].sort((a, b) => b.kills - a.kills);
+
+    return {
+      health: Math.ceil(this.player.health),
+      maxHealth: this.player.maxHealth,
+      armor: Math.ceil(this.player.armor),
+      weaponName: def.name,
+      weaponSlot: def.slot,
+      ammo: this.player.ammo[this.player.currentWeapon],
+      maxAmmo: def.maxAmmo,
+      hydraChambered: this.player.hydraChambered,
+      zoomed: this.player.zoomed,
+      overcharge: this.player.overchargeTimer,
+      velocity: this.player.velocityTimer,
+      mode: this.mode,
+      stage: this.stage,
+      enemiesRemaining: this.bots.filter((b) => b.alive).length,
+      extractionReady: this.mode === 'gauntlet' && this.bots.every((b) => !b.alive),
+      redScore: this.redScore,
+      blueScore: this.blueScore,
+      fragLimit: this.fragLimit,
+      carryingFlag: this.player.carryingFlag,
+      hitMarker: this.hitMarkerTimer > 0 ? this.hitMarkerKind : 0,
+      damageFlash: this.player.damageFlash,
+      killFeed: this.killFeed,
+      scores,
+      announcement: this.announcementTimer > 0 ? this.announcementText : '',
+      matchOver: this.matchOver,
+      winnerText: this.winnerText,
+      stageCleared: this.stageCleared,
+      usingGamepad: input.usingGamepad,
+      usingTouch: input.usingTouch,
+    };
+  }
+
+  private updateCTF(): void {
+    const redBase = this.level.redFlagPos!;
+    const blueBase = this.level.blueFlagPos!;
+    const redCarrier = this.bots.find((b) => b.alive && b.carryingFlag === 'red');
+    const blueCarrier =
+      this.player.alive && this.player.carryingFlag === 'blue'
+        ? this.player
+        : this.bots.find((b) => b.alive && b.carryingFlag === 'blue');
+
+    const redFlagActual = redCarrier ? redCarrier.pos : (this.redFlagDroppedPos ?? redBase);
+    const blueFlagActual = blueCarrier ? blueCarrier.pos : (this.blueFlagDroppedPos ?? blueBase);
+
+    if (this.redFlagMesh) {
+      this.redFlagMesh.position.copy(redFlagActual).add(new THREE.Vector3(0, 1.8, 0));
+      this.redFlagMesh.rotation.y += 0.04;
+    }
+    if (this.blueFlagMesh) {
+      this.blueFlagMesh.position.copy(blueFlagActual).add(new THREE.Vector3(0, 1.8, 0));
+      this.blueFlagMesh.rotation.y += 0.04;
+    }
+
+    // Player (Blue team) touching Red Flag
+    if (this.player.alive && this.player.carryingFlag === 'none' && !redCarrier) {
+      if (this.player.pos.distanceTo(redFlagActual) < 2.2) {
+        this.player.carryingFlag = 'red';
+        this.redFlagDroppedPos = null;
+        this.showAnnouncement('RED FLAG TAKEN!');
+      }
+    }
+    // Player returning dropped Blue Flag
+    if (this.player.alive && this.blueFlagDroppedPos && this.player.pos.distanceTo(this.blueFlagDroppedPos) < 2.2) {
+      this.blueFlagDroppedPos = null;
+      this.showAnnouncement('BLUE FLAG RETURNED!');
+    }
+    // Player scoring
+    if (this.player.alive && this.player.carryingFlag === 'red' && !this.blueFlagDroppedPos && this.player.pos.distanceTo(blueBase) < 2.5) {
+      this.player.carryingFlag = 'none';
+      this.blueScore++;
+      this.showAnnouncement('BLUE SCORES!');
+      if (this.blueScore >= this.ctfLimit) {
+        this.matchOver = true;
+        this.winnerText = 'BLUE TEAM VICTORY!';
+      }
+    }
+
+    // Bots flag interactions
+    for (const bot of this.bots) {
+      if (!bot.alive) continue;
+      if (bot.team === 'red') {
+        if (bot.carryingFlag === 'none' && !blueCarrier && bot.pos.distanceTo(blueFlagActual) < 2.2) {
+          bot.carryingFlag = 'blue';
+          this.blueFlagDroppedPos = null;
+          this.showAnnouncement('BLUE FLAG TAKEN!');
+        }
+        if (this.redFlagDroppedPos && bot.pos.distanceTo(this.redFlagDroppedPos) < 2.2) {
+          this.redFlagDroppedPos = null;
+          this.showAnnouncement('RED FLAG RETURNED!');
+        }
+        if (bot.carryingFlag === 'blue' && !this.redFlagDroppedPos && bot.pos.distanceTo(redBase) < 2.5) {
+          bot.carryingFlag = 'none';
+          this.redScore++;
+          this.showAnnouncement('RED SCORES!');
+          if (this.redScore >= this.ctfLimit) {
+            this.matchOver = true;
+            this.winnerText = 'RED TEAM VICTORY!';
+          }
+        }
+      } else if (bot.team === 'blue') {
+        if (bot.carryingFlag === 'none' && !redCarrier && bot.pos.distanceTo(redFlagActual) < 2.2) {
+          bot.carryingFlag = 'red';
+          this.redFlagDroppedPos = null;
+          this.showAnnouncement('RED FLAG TAKEN!');
+        }
+        if (this.blueFlagDroppedPos && bot.pos.distanceTo(this.blueFlagDroppedPos) < 2.2) {
+          this.blueFlagDroppedPos = null;
+        }
+        if (bot.carryingFlag === 'red' && !this.blueFlagDroppedPos && bot.pos.distanceTo(blueBase) < 2.5) {
+          bot.carryingFlag = 'none';
+          this.blueScore++;
+          this.showAnnouncement('BLUE SCORES!');
+          if (this.blueScore >= this.ctfLimit) {
+            this.matchOver = true;
+            this.winnerText = 'BLUE TEAM VICTORY!';
+          }
+        }
+      }
+    }
+  }
+}

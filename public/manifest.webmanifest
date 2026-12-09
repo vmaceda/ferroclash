@@ -1,0 +1,11 @@
+{
+  "name": "FERROCLASH: HYPER-ARENA",
+  "short_name": "FERROCLASH",
+  "description": "Procedural 2.5D retro-brutalist arena & corridor FPS.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0d0e14",
+  "theme_color": "#ff4a1c",
+  "icons": []
+}

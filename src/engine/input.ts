@@ -1,0 +1,321 @@
+import { GameSettings } from './types';
+
+export interface InputState {
+  moveX: number; // -1..1 (strafe)
+  moveZ: number; // -1..1 (forward = +1)
+  lookDeltaX: number;
+  lookDeltaY: number;
+  jumpPressed: boolean;
+  jumpHeld: boolean;
+  dodgePressed: boolean;
+  dodgeDirX: number;
+  dodgeDirZ: number;
+  fireHeld: boolean;
+  fireJustPressed: boolean;
+  altFireHeld: boolean;
+  altFireJustPressed: boolean;
+  altFireJustReleased: boolean;
+  weaponSelect: number; // -1 if none, 0..6
+  weaponDelta: number;
+  quickSwitch: boolean;
+  scoreboardHeld: boolean;
+  pausePressed: boolean;
+  usingGamepad: boolean;
+  usingTouch: boolean;
+}
+
+export class InputManager {
+  private keys = new Set<string>();
+  private mouseButtons = new Set<number>();
+  private prevMouseButtons = new Set<number>();
+  private rawLookX = 0;
+  private rawLookY = 0;
+  private wheelDelta = 0;
+  private pendingWeaponSelect = -1;
+  private pendingQuickSwitch = false;
+  private pendingPause = false;
+
+  // Double-tap dodge tracking
+  private lastTapTime: Record<string, number> = {};
+  private pendingDodge = false;
+  private pendingDodgeX = 0;
+  private pendingDodgeZ = 0;
+
+  // Gamepad tracking
+  private prevGamepadButtons: boolean[] = [];
+
+  // Mobile Touch state
+  public touchMoveX = 0;
+  public touchMoveZ = 0;
+  public touchLookX = 0;
+  public touchLookY = 0;
+  public touchJump = false;
+  public touchDodge = false;
+  public touchFire = false;
+  public touchAltFire = false;
+  private prevTouchFire = false;
+  private prevTouchAltFire = false;
+  public isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+  private canvas: HTMLElement | null = null;
+
+  attach(canvas: HTMLElement): void {
+    this.canvas = canvas;
+
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      const code = e.code;
+      this.keys.add(code);
+
+      if (code === 'Escape') this.pendingPause = true;
+      if (code === 'KeyQ') this.pendingQuickSwitch = true;
+
+      if (code.startsWith('Digit')) {
+        const idx = parseInt(code.replace('Digit', ''), 10) - 1;
+        if (idx >= 0 && idx < 7) this.pendingWeaponSelect = idx;
+      }
+
+      // Double-tap WASD for UT99-style dodge
+      const now = performance.now();
+      if (code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD') {
+        const last = this.lastTapTime[code] || 0;
+        if (now - last < 240) {
+          this.pendingDodge = true;
+          this.pendingDodgeX = code === 'KeyD' ? 1 : code === 'KeyA' ? -1 : 0;
+          this.pendingDodgeZ = code === 'KeyW' ? 1 : code === 'KeyS' ? -1 : 0;
+          this.lastTapTime[code] = 0;
+        } else {
+          this.lastTapTime[code] = now;
+        }
+      }
+
+      if (code === 'ShiftLeft' || code === 'ShiftRight') {
+        this.pendingDodge = true;
+        this.pendingDodgeX = 0;
+        this.pendingDodgeZ = 0;
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement === this.canvas) {
+        this.rawLookX += e.movementX;
+        this.rawLookY += e.movementY;
+      }
+    });
+
+    window.addEventListener('mousedown', (e) => {
+      if (document.pointerLockElement === this.canvas) {
+        this.mouseButtons.add(e.button);
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      this.mouseButtons.delete(e.button);
+    });
+
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (document.pointerLockElement === this.canvas) {
+          this.wheelDelta += Math.sign(e.deltaY);
+        }
+      },
+      { passive: true }
+    );
+  }
+
+  requestPointerLock(): void {
+    if (this.canvas && !this.isTouchDevice) {
+      this.canvas.requestPointerLock?.();
+    }
+  }
+
+  exitPointerLock(): void {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+  }
+
+  triggerTouchDodge(): void {
+    this.touchDodge = true;
+  }
+
+  triggerTouchWeaponCycle(dir: number): void {
+    this.wheelDelta += dir;
+  }
+
+  rumble(durationMs = 80, weak = 0.4, strong = 0.6): void {
+    const pads = navigator.getGamepads?.();
+    if (!pads) return;
+    for (const pad of pads) {
+      if (pad && pad.vibrationActuator) {
+        pad.vibrationActuator
+          .playEffect('dual-rumble', {
+            startDelay: 0,
+            duration: durationMs,
+            weakMagnitude: weak,
+            strongMagnitude: strong,
+          })
+          .catch(() => {});
+      }
+    }
+  }
+
+  poll(dt: number, settings: GameSettings): InputState {
+    let moveX = 0;
+    let moveZ = 0;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ -= 1;
+
+    let lookDeltaX = this.rawLookX * settings.mouseSensitivity * 0.0022;
+    let lookDeltaY = this.rawLookY * settings.mouseSensitivity * 0.0022;
+    this.rawLookX = 0;
+    this.rawLookY = 0;
+
+    let jumpHeld = this.keys.has('Space');
+    let jumpPressed = this.keys.has('Space');
+    let dodgePressed = this.pendingDodge;
+    let dodgeDirX = this.pendingDodgeX;
+    let dodgeDirZ = this.pendingDodgeZ;
+    this.pendingDodge = false;
+
+    const mouseFire = this.mouseButtons.has(0);
+    const prevMouseFire = this.prevMouseButtons.has(0);
+    const mouseAlt = this.mouseButtons.has(2);
+    const prevMouseAlt = this.prevMouseButtons.has(2);
+
+    let fireHeld = mouseFire;
+    let fireJustPressed = mouseFire && !prevMouseFire;
+    let altFireHeld = mouseAlt;
+    let altFireJustPressed = mouseAlt && !prevMouseAlt;
+    let altFireJustReleased = !mouseAlt && prevMouseAlt;
+
+    this.prevMouseButtons = new Set(this.mouseButtons);
+
+    let weaponDelta = this.wheelDelta;
+    this.wheelDelta = 0;
+
+    const weaponSelect = this.pendingWeaponSelect;
+    this.pendingWeaponSelect = -1;
+
+    const quickSwitch = this.pendingQuickSwitch;
+    this.pendingQuickSwitch = false;
+
+    const pausePressed = this.pendingPause;
+    this.pendingPause = false;
+
+    let usingGamepad = false;
+    const pads = navigator.getGamepads?.();
+    if (pads) {
+      for (const pad of pads) {
+        if (!pad) continue;
+        usingGamepad = true;
+        const deadzone = 0.16;
+        const lx = Math.abs(pad.axes[0] || 0) > deadzone ? pad.axes[0] : 0;
+        const ly = Math.abs(pad.axes[1] || 0) > deadzone ? pad.axes[1] : 0;
+        const rx = Math.abs(pad.axes[2] || 0) > deadzone ? pad.axes[2] : 0;
+        const ry = Math.abs(pad.axes[3] || 0) > deadzone ? pad.axes[3] : 0;
+
+        if (Math.abs(lx) > 0.01) moveX = lx;
+        if (Math.abs(ly) > 0.01) moveZ = -ly;
+
+        // Exponential look curve for crisp Xbox stick feel
+        const rxSigned = Math.sign(rx) * Math.pow(Math.abs(rx), 1.6);
+        const rySigned = Math.sign(ry) * Math.pow(Math.abs(ry), 1.6);
+        lookDeltaX += rxSigned * settings.gamepadSensitivity * dt * 2.8;
+        lookDeltaY += rySigned * settings.gamepadSensitivity * dt * 2.1;
+
+        const btn = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
+        const justBtn = (idx: number) => btn(idx) && !this.prevGamepadButtons[idx];
+
+        if (btn(0)) jumpHeld = true; // A
+        if (justBtn(0)) jumpPressed = true;
+        if (justBtn(1) || justBtn(4)) dodgePressed = true; // B or LB
+        if (justBtn(3) || justBtn(5)) weaponDelta += 1; // Y or RB
+        if (justBtn(14)) weaponDelta -= 1; // D-Pad Left
+        if (justBtn(15)) weaponDelta += 1; // D-Pad Right
+
+        const rt = (pad.buttons[7]?.value ?? 0) > 0.35;
+        const prevRt = this.prevGamepadButtons[7] ?? false;
+        const lt = (pad.buttons[6]?.value ?? 0) > 0.35;
+        const prevLt = this.prevGamepadButtons[6] ?? false;
+
+        if (rt) fireHeld = true;
+        if (rt && !prevRt) fireJustPressed = true;
+        if (lt) altFireHeld = true;
+        if (lt && !prevLt) altFireJustPressed = true;
+        if (!lt && prevLt) altFireJustReleased = true;
+
+        this.prevGamepadButtons = pad.buttons.map((b, idx) =>
+          idx === 6 || idx === 7 ? b.value > 0.35 : b.pressed
+        );
+        break;
+      }
+    }
+
+    // Mobile Touch merge
+    const showTouch =
+      settings.mobileControls === 'on' || (settings.mobileControls === 'auto' && this.isTouchDevice);
+    if (showTouch) {
+      if (Math.abs(this.touchMoveX) > 0.05) moveX = this.touchMoveX;
+      if (Math.abs(this.touchMoveZ) > 0.05) moveZ = this.touchMoveZ;
+      lookDeltaX += this.touchLookX * settings.touchSensitivity * 0.0055;
+      lookDeltaY += this.touchLookY * settings.touchSensitivity * 0.0045;
+      this.touchLookX = 0;
+      this.touchLookY = 0;
+
+      if (this.touchJump) {
+        jumpHeld = true;
+        jumpPressed = true;
+        this.touchJump = false;
+      }
+      if (this.touchDodge) {
+        dodgePressed = true;
+        this.touchDodge = false;
+      }
+      if (this.touchFire) fireHeld = true;
+      if (this.touchFire && !this.prevTouchFire) fireJustPressed = true;
+      if (this.touchAltFire) altFireHeld = true;
+      if (this.touchAltFire && !this.prevTouchAltFire) altFireJustPressed = true;
+      if (!this.touchAltFire && this.prevTouchAltFire) altFireJustReleased = true;
+      this.prevTouchFire = this.touchFire;
+      this.prevTouchAltFire = this.touchAltFire;
+    }
+
+    const len = Math.hypot(moveX, moveZ);
+    if (len > 1) {
+      moveX /= len;
+      moveZ /= len;
+    }
+
+    return {
+      moveX,
+      moveZ,
+      lookDeltaX,
+      lookDeltaY,
+      jumpPressed,
+      jumpHeld,
+      dodgePressed,
+      dodgeDirX,
+      dodgeDirZ,
+      fireHeld,
+      fireJustPressed,
+      altFireHeld,
+      altFireJustPressed,
+      altFireJustReleased,
+      weaponSelect,
+      weaponDelta,
+      quickSwitch,
+      scoreboardHeld: this.keys.has('Tab'),
+      pausePressed,
+      usingGamepad,
+      usingTouch: showTouch,
+    };
+  }
+}

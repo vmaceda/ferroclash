@@ -1,0 +1,17 @@
+{
+  "appId": "com.ferroclash.hyperarena",
+  "productName": "FERROCLASH",
+  "directories": {
+    "output": "release"
+  },
+  "files": ["dist/**/*", "electron/**/*"],
+  "win": {
+    "target": "nsis"
+  },
+  "linux": {
+    "target": "AppImage"
+  },
+  "mac": {
+    "target": "dmg"
+  }
+}

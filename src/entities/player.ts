@@ -1,0 +1,279 @@
+import * as THREE from 'three';
+import { InputState } from '../engine/input';
+import { moveAndSlide } from '../engine/physics';
+import { soundEngine } from '../engine/audio';
+import { AABB, JumpPad, PlayerAugmentStats, Team, Teleporter, WeaponId } from '../engine/types';
+import { WEAPON_ORDER, WEAPONS } from '../weapons/weapons';
+
+export class Player {
+  public pos = new THREE.Vector3(0, 1.5, 0);
+  public vel = new THREE.Vector3();
+  public yaw = 0;
+  public pitch = 0;
+
+  public radius = 0.55;
+  public height = 1.85;
+  public eyeHeight = 1.62;
+  public grounded = false;
+  public wallNormal: THREE.Vector3 | null = null;
+
+  public health = 100;
+  public maxHealth = 100;
+  public armor = 50;
+  public maxArmor = 150;
+  public alive = true;
+  public respawnTimer = 0;
+  public team: Team = 'none';
+
+  public overchargeTimer = 0; // 2x damage
+  public velocityTimer = 0;   // 1.35x speed
+
+  public currentWeapon: WeaponId = 'hydra';
+  public prevWeapon: WeaponId = 'shredder';
+  public ammo: Record<WeaponId, number> = {
+    hydra: WEAPONS.hydra.startAmmo,
+    shredder: WEAPONS.shredder.startAmmo,
+    prism: WEAPONS.prism.startAmmo,
+    cleaver: WEAPONS.cleaver.startAmmo,
+    sludge: WEAPONS.sludge.startAmmo,
+    railgun: WEAPONS.railgun.startAmmo,
+    singularity: WEAPONS.singularity.startAmmo,
+  };
+  public fireCooldown = 0;
+  public hydraChambered = 0;
+  public hydraChargeTimer = 0;
+  public zoomed = false;
+
+  public dodgeCooldown = 0;
+  public airDodgesLeft = 0;
+  public fovKick = 0;
+  public screenShake = 0;
+  public damageFlash = 0;
+
+  public kills = 0;
+  public deaths = 0;
+  public killStreak = 0;
+  public lastKillTime = 0;
+  public multiKillCount = 0;
+
+  public carryingFlag: Team = 'none';
+
+  public augments: PlayerAugmentStats = {
+    damageMult: 1.0,
+    fireRateMult: 1.0,
+    splashRadiusMult: 1.0,
+    moveSpeedMult: 1.0,
+    maxHealthBonus: 0,
+    vampiricHeal: 0,
+    airDodgeCharges: 0,
+  };
+
+  private jumpPadCooldown = 0;
+  private teleCooldown = 0;
+
+  resetForSpawn(pos: THREE.Vector3, yaw: number, team: Team = 'none'): void {
+    this.pos.copy(pos);
+    this.vel.set(0, 0, 0);
+    this.yaw = yaw;
+    this.pitch = 0;
+    this.team = team;
+    this.maxHealth = 100 + this.augments.maxHealthBonus;
+    this.health = this.maxHealth;
+    this.armor = 50;
+    this.alive = true;
+    this.zoomed = false;
+    this.hydraChambered = 0;
+    this.carryingFlag = 'none';
+    for (const id of WEAPON_ORDER) {
+      this.ammo[id] = Math.max(this.ammo[id], WEAPONS[id].startAmmo);
+    }
+  }
+
+  switchWeapon(id: WeaponId): void {
+    if (id === this.currentWeapon) return;
+    this.prevWeapon = this.currentWeapon;
+    this.currentWeapon = id;
+    this.zoomed = false;
+    this.hydraChambered = 0;
+  }
+
+  takeDamage(amount: number, knockback?: THREE.Vector3): boolean {
+    if (!this.alive) return false;
+    this.damageFlash = 0.35;
+    this.screenShake = Math.min(0.6, this.screenShake + amount * 0.008);
+
+    if (knockback) {
+      this.vel.add(knockback);
+    }
+
+    const armorAbsorb = Math.min(this.armor, amount * 0.6);
+    this.armor -= armorAbsorb;
+    const hpLoss = amount - armorAbsorb;
+    this.health -= hpLoss;
+
+    if (this.health <= 0) {
+      this.health = 0;
+      this.alive = false;
+      this.respawnTimer = 2.6;
+      this.deaths++;
+      this.killStreak = 0;
+      this.zoomed = false;
+      return true;
+    }
+    return false;
+  }
+
+  update(
+    dt: number,
+    input: InputState,
+    blocks: AABB[],
+    jumpPads: JumpPad[],
+    teleporters: Teleporter[]
+  ): void {
+    if (!this.alive) {
+      this.respawnTimer -= dt;
+      return;
+    }
+
+    if (this.fireCooldown > 0) this.fireCooldown -= dt;
+    if (this.dodgeCooldown > 0) this.dodgeCooldown -= dt;
+    if (this.jumpPadCooldown > 0) this.jumpPadCooldown -= dt;
+    if (this.teleCooldown > 0) this.teleCooldown -= dt;
+    if (this.overchargeTimer > 0) this.overchargeTimer -= dt;
+    if (this.velocityTimer > 0) this.velocityTimer -= dt;
+    if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 1.4);
+    this.fovKick = THREE.MathUtils.lerp(this.fovKick, 0, Math.min(1, dt * 8));
+    this.screenShake = Math.max(0, this.screenShake - dt * 2.2);
+
+    // Look
+    const zoomMult = this.zoomed ? 0.45 : 1.0;
+    this.yaw -= input.lookDeltaX * zoomMult;
+    this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch - input.lookDeltaY * zoomMult));
+
+    // Weapon switching
+    if (input.weaponSelect >= 0 && input.weaponSelect < WEAPON_ORDER.length) {
+      this.switchWeapon(WEAPON_ORDER[input.weaponSelect]);
+    } else if (input.weaponDelta !== 0) {
+      const idx = WEAPON_ORDER.indexOf(this.currentWeapon);
+      const next = (idx + Math.sign(input.weaponDelta) + WEAPON_ORDER.length) % WEAPON_ORDER.length;
+      this.switchWeapon(WEAPON_ORDER[next]);
+    } else if (input.quickSwitch) {
+      this.switchWeapon(this.prevWeapon);
+    }
+
+    // Forward/Right vectors on XZ plane
+    const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+    const wishDir = new THREE.Vector3()
+      .addScaledVector(forward, input.moveZ)
+      .addScaledVector(right, input.moveX);
+    if (wishDir.lengthSq() > 1e-4) wishDir.normalize();
+
+    const speedMult = this.augments.moveSpeedMult * (this.velocityTimer > 0 ? 1.35 : 1.0);
+    const maxRunSpeed = 13.5 * speedMult;
+
+    if (this.grounded) {
+      this.airDodgesLeft = this.augments.airDodgeCharges;
+      // Snappy UT99-style ground acceleration
+      const targetVx = wishDir.x * maxRunSpeed;
+      const targetVz = wishDir.z * maxRunSpeed;
+      const accel = wishDir.lengthSq() > 0 ? 18 : 14;
+      this.vel.x = THREE.MathUtils.lerp(this.vel.x, targetVx, Math.min(1, dt * accel));
+      this.vel.z = THREE.MathUtils.lerp(this.vel.z, targetVz, Math.min(1, dt * accel));
+
+      if (input.jumpPressed) {
+        this.vel.y = 10.6;
+        this.grounded = false;
+      }
+    } else {
+      // Crisp air control
+      const airAccel = 26 * dt;
+      this.vel.x += wishDir.x * airAccel;
+      this.vel.z += wishDir.z * airAccel;
+      const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
+      if (horizSpeed > maxRunSpeed * 1.45) {
+        const scale = (maxRunSpeed * 1.45) / horizSpeed;
+        this.vel.x *= scale;
+        this.vel.z *= scale;
+      }
+    }
+
+    // UT99 Dodge / Wall-Kick Dodge
+    if (input.dodgePressed && this.dodgeCooldown <= 0) {
+      const canGroundDodge = this.grounded;
+      const canWallDodge = !this.grounded && this.wallNormal !== null;
+      const canAirDodge = !this.grounded && this.airDodgesLeft > 0;
+
+      if (canGroundDodge || canWallDodge || canAirDodge) {
+        const dDir = new THREE.Vector3();
+        if (Math.abs(input.dodgeDirX) > 0 || Math.abs(input.dodgeDirZ) > 0) {
+          dDir.addScaledVector(forward, input.dodgeDirZ).addScaledVector(right, input.dodgeDirX);
+        } else if (wishDir.lengthSq() > 0.01) {
+          dDir.copy(wishDir);
+        } else if (canWallDodge && this.wallNormal) {
+          dDir.copy(this.wallNormal);
+        } else {
+          dDir.copy(forward);
+        }
+        dDir.normalize();
+
+        const dodgeImpulse = 21 * speedMult;
+        this.vel.x = dDir.x * dodgeImpulse;
+        this.vel.z = dDir.z * dodgeImpulse;
+        this.vel.y = Math.max(this.vel.y, 6.2);
+        this.grounded = false;
+        this.dodgeCooldown = 0.65;
+        this.fovKick = 7.5;
+        if (canAirDodge && !canWallDodge) this.airDodgesLeft--;
+        soundEngine.playDodge();
+      }
+    }
+
+    // Gravity
+    this.vel.y -= 26 * dt;
+
+    // Move & Slide
+    const res = moveAndSlide(this.pos, this.vel, this.radius, this.height, dt, blocks);
+    this.grounded = res.grounded;
+    this.wallNormal = res.wallNormal;
+
+    // Jump Pads
+    if (this.jumpPadCooldown <= 0) {
+      for (const jp of jumpPads) {
+        const dist = Math.hypot(this.pos.x - jp.position.x, this.pos.z - jp.position.z);
+        if (dist < jp.radius && Math.abs(this.pos.y - jp.position.y) < 1.8) {
+          this.vel.copy(jp.velocity);
+          this.grounded = false;
+          this.jumpPadCooldown = 0.4;
+          this.fovKick = 11;
+          soundEngine.playJumpPad();
+          break;
+        }
+      }
+    }
+
+    // Teleporters
+    if (this.teleCooldown <= 0) {
+      for (const tp of teleporters) {
+        if (this.pos.distanceTo(tp.position) < tp.radius) {
+          this.pos.copy(tp.destination);
+          this.teleCooldown = 1.0;
+          this.fovKick = 12;
+          soundEngine.playTeleporter();
+          break;
+        }
+      }
+    }
+  }
+
+  getEyePosition(): THREE.Vector3 {
+    return new THREE.Vector3(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z);
+  }
+
+  getLookDirection(): THREE.Vector3 {
+    const dir = new THREE.Vector3(0, 0, -1);
+    dir.applyEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+    return dir.normalize();
+  }
+}
