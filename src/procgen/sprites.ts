@@ -109,6 +109,31 @@ function makeGrad(
   return g;
 }
 
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
 function drawLimb(
   ctx: CanvasRenderingContext2D,
   x0: number,
@@ -375,7 +400,7 @@ function drawCharacterFrame(
     if (angleIdx <= 2) {
       // Curved rifle receiver & barrel
       ctx.beginPath();
-      ctx.roundRect(gunX - 14, gunY - 8, 52 * bulk, 16, 4);
+      roundRectPath(ctx, gunX - 14, gunY - 8, 52 * bulk, 16, 4);
       ctx.fillStyle = makeGrad(ctx, gunX, gunY - 8, gunX, gunY + 10, '#475569', pal.gun);
       ctx.fill();
       ctx.lineWidth = 2.5;
@@ -439,7 +464,7 @@ export function getPickupTexture(kind: PickupKind): THREE.CanvasTexture {
   if (kind === 'health') {
     // Curved Medkit with metallic latches & glowing red cross
     ctx.beginPath();
-    ctx.roundRect(16, 28, 96, 74, 14);
+    roundRectPath(ctx, 16, 28, 96, 74, 14);
     ctx.fillStyle = makeGrad(ctx, 16, 28, 112, 102, '#ffffff', '#cbd5e1');
     ctx.fill();
     ctx.lineWidth = 4;
@@ -448,8 +473,10 @@ export function getPickupTexture(kind: PickupKind): THREE.CanvasTexture {
 
     ctx.fillStyle = '#ef4444';
     ctx.beginPath();
-    ctx.roundRect(54, 42, 20, 46, 4);
-    ctx.roundRect(41, 55, 46, 20, 4);
+    roundRectPath(ctx, 54, 42, 20, 46, 4);
+    ctx.fill();
+    ctx.beginPath();
+    roundRectPath(ctx, 41, 55, 46, 20, 4);
     ctx.fill();
   } else if (kind === 'armor') {
     // Sculpted Tactical Chestplate
@@ -473,7 +500,7 @@ export function getPickupTexture(kind: PickupKind): THREE.CanvasTexture {
   } else if (kind === 'ammo') {
     // Heavy Brass-Belted Ammo Case
     ctx.beginPath();
-    ctx.roundRect(18, 34, 92, 64, 10);
+    roundRectPath(ctx, 18, 34, 92, 64, 10);
     ctx.fillStyle = makeGrad(ctx, 18, 34, 110, 98, '#52525b', '#27272a');
     ctx.fill();
     ctx.lineWidth = 4;
@@ -482,7 +509,7 @@ export function getPickupTexture(kind: PickupKind): THREE.CanvasTexture {
 
     for (let x = 34; x <= 84; x += 22) {
       ctx.beginPath();
-      ctx.roundRect(x, 46, 12, 38, 5);
+      roundRectPath(ctx, x, 46, 12, 38, 5);
       ctx.fillStyle = makeGrad(ctx, x, 46, x + 12, 84, '#fef08a', '#ca8a04');
       ctx.fill();
     }

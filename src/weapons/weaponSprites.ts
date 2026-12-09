@@ -24,6 +24,31 @@ function grad(
   return g;
 }
 
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
 function drawArmoredHand(ctx: CanvasRenderingContext2D, x: number, y: number) {
   // Armored cyber-gauntlet gripping the weapon from lower-right
   ctx.save();
@@ -146,7 +171,7 @@ export function getWeaponSpriteTexture(id: WeaponId): THREE.CanvasTexture {
     // Glowing molten furnace vents
     for (let y = 240; y <= 320; y += 26) {
       ctx.beginPath();
-      ctx.roundRect(215, y, 80, 12, 6);
+      roundRectPath(ctx, 215, y, 80, 12, 6);
       ctx.fillStyle = '#fbbf24';
       ctx.fill();
     }
@@ -239,7 +264,7 @@ export function getWeaponSpriteTexture(id: WeaponId): THREE.CanvasTexture {
 
     // Translucent glowing green bio-tank
     ctx.beginPath();
-    ctx.roundRect(195, 210, 130, 175, 28);
+    roundRectPath(ctx, 195, 210, 130, 175, 28);
     ctx.fillStyle = grad(ctx, 195, 210, 325, 385, '#86efac', '#22c55e', '#14532d');
     ctx.fill();
     ctx.lineWidth = 6;
