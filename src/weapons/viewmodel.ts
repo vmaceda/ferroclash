@@ -85,7 +85,7 @@ export class WeaponViewmodel {
   private loadWeaponsModel(): void {
     const loader = new GLTFLoader();
     loader.load(
-      './models/weapons.glb',
+      './models/weapons.glb?v=20261210_2',
       (gltf) => {
         const root = gltf.scene;
         const ids: WeaponId[] = ['hydra', 'shredder', 'prism', 'cleaver', 'sludge', 'railgun', 'singularity'];
