@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { moveAndSlide, raycastBlocks } from '../engine/physics';
 import { AABB, JumpPad, Team, Waypoint } from '../engine/types';
 import { ArchetypeId, getArchetypeTexture } from '../procgen/sprites';
 
+export type BotAnimState = 'idle' | 'run' | 'attack' | 'hit' | 'death';
+
 const enemyTemplates = new Map<ArchetypeId, THREE.Object3D>();
+const enemyClips = new Map<string, THREE.AnimationClip>();
 let enemyLoadStarted = false;
 const pendingBots = new Set<BotEntity>();
 
@@ -13,8 +17,13 @@ function ensureEnemiesLoaded(): void {
   enemyLoadStarted = true;
   const loader = new GLTFLoader();
   loader.load(
-    './models/enemies.glb?v=20261210_2',
+    './models/enemies.glb?v=20261210_3',
     (gltf) => {
+      for (const clip of gltf.animations) {
+        if (clip.name) {
+          enemyClips.set(clip.name, clip);
+        }
+      }
       const ids: ArchetypeId[] = [
         'trooper',
         'shredder',
@@ -67,6 +76,11 @@ export class BotEntity {
 
   public mesh: THREE.Mesh;
   public model3D: THREE.Object3D | null = null;
+  public lastOverkill = 0;
+  public deathCorpseTimer = 0;
+  private mixer: THREE.AnimationMixer | null = null;
+  private animActions = new Map<BotAnimState, THREE.AnimationAction>();
+  private currentAnim: BotAnimState | null = null;
   private tex: THREE.CanvasTexture;
   private animTimer = 0;
   private attackFlash = 0;
@@ -134,12 +148,57 @@ export class BotEntity {
     if (this.model3D) return true;
     const tpl = enemyTemplates.get(this.archetype);
     if (!tpl) return false;
-    const clone = tpl.clone();
-    clone.visible = this.alive;
+    const clone = SkeletonUtils.clone(tpl);
+    clone.visible = this.alive || this.deathCorpseTimer > 0;
     this.model3D = clone;
     this.sceneRef.add(clone);
     this.mesh.visible = false;
+
+    this.mixer = new THREE.AnimationMixer(clone);
+    const states: BotAnimState[] = ['idle', 'run', 'attack', 'hit', 'death'];
+    for (const st of states) {
+      const clip = enemyClips.get(`${this.archetype}_${st}`);
+      if (clip) {
+        const act = this.mixer.clipAction(clip);
+        if (st === 'attack' || st === 'hit' || st === 'death') {
+          act.setLoop(THREE.LoopOnce, 1);
+          act.clampWhenFinished = true;
+        } else {
+          act.setLoop(THREE.LoopRepeat, Infinity);
+        }
+        this.animActions.set(st, act);
+      }
+    }
+    if (this.alive) {
+      this.playAnimation('idle', true);
+    }
     return true;
+  }
+
+  public playAnimation(state: BotAnimState, forceRestart = false): void {
+    if (!this.mixer) return;
+    if (this.currentAnim === state && !forceRestart) return;
+    const next = this.animActions.get(state);
+    if (!next) return;
+    const prev = this.currentAnim ? this.animActions.get(this.currentAnim) : undefined;
+    if (prev && prev !== next) {
+      prev.fadeOut(0.12);
+    }
+    next.reset().fadeIn(0.12).play();
+    this.currentAnim = state;
+  }
+
+  public triggerDeath(gibbed: boolean): void {
+    if (gibbed) {
+      this.deathCorpseTimer = 0;
+      if (this.model3D) this.model3D.visible = false;
+    } else {
+      this.deathCorpseTimer = 1.6;
+      if (this.model3D) {
+        this.model3D.visible = true;
+        this.playAnimation('death', true);
+      }
+    }
   }
 
   spawnAt(pos: THREE.Vector3, yaw = 0): void {
@@ -147,27 +206,33 @@ export class BotEntity {
     this.vel.set(0, 0, 0);
     this.yaw = yaw;
     this.health = this.maxHealth;
+    this.lastOverkill = 0;
+    this.deathCorpseTimer = 0;
     this.alive = true;
     this.carryingFlag = 'none';
     this.mesh.visible = !this.model3D;
-    if (this.model3D) this.model3D.visible = true;
+    if (this.model3D) {
+      this.model3D.visible = true;
+      this.playAnimation('idle', true);
+    }
     this.currentWaypoint = -1;
   }
 
   takeDamage(amount: number, knockback?: THREE.Vector3): boolean {
     if (!this.alive) return false;
     this.health -= amount;
-    this.painFlash = 0.14;
+    this.painFlash = 0.24;
     if (knockback) this.vel.add(knockback);
     if (this.health <= 0) {
+      this.lastOverkill = Math.max(0, -this.health);
       this.health = 0;
       this.alive = false;
       this.deaths++;
       this.respawnTimer = this.isBotPlayer ? 3.0 : 99999;
       this.mesh.visible = false;
-      if (this.model3D) this.model3D.visible = false;
       return true;
     }
+    this.playAnimation('hit', true);
     return false;
   }
 
@@ -180,7 +245,16 @@ export class BotEntity {
   }
 
   updateSprite(cameraPos: THREE.Vector3, dt: number): void {
-    if (!this.alive) return;
+    if (!this.alive) {
+      if (this.deathCorpseTimer > 0 && this.model3D) {
+        this.deathCorpseTimer -= dt;
+        this.mixer?.update(dt);
+        if (this.deathCorpseTimer <= 0) {
+          this.model3D.visible = false;
+        }
+      }
+      return;
+    }
 
     this.animTimer += dt;
     if (this.attackFlash > 0) this.attackFlash -= dt;
@@ -189,13 +263,20 @@ export class BotEntity {
     if (this.model3D) {
       this.mesh.visible = false;
       this.model3D.visible = true;
-      const moving = Math.hypot(this.vel.x, this.vel.z) > 1.0;
-      const hoverBob = this.archetype === 'wraith' ? Math.sin(this.animTimer * 3.5) * 0.14 : moving ? Math.abs(Math.sin(this.animTimer * 9)) * 0.07 : 0;
-      this.model3D.position.set(this.pos.x, this.pos.y + hoverBob, this.pos.z);
+      this.model3D.position.set(this.pos.x, this.pos.y, this.pos.z);
       this.model3D.rotation.y = this.yaw;
-      this.model3D.rotation.z = moving && this.archetype !== 'wraith' ? Math.sin(this.animTimer * 9) * 0.05 : 0;
-      const painScale = this.painFlash > 0 ? 1.08 : 1.0;
-      this.model3D.scale.setScalar(painScale);
+
+      const moving = Math.hypot(this.vel.x, this.vel.z) > 0.8;
+      if (this.painFlash > 0) {
+        this.playAnimation('hit');
+      } else if (this.attackFlash > 0) {
+        this.playAnimation('attack');
+      } else if (moving) {
+        this.playAnimation('run');
+      } else {
+        this.playAnimation('idle');
+      }
+      this.mixer?.update(dt);
       return;
     }
 
@@ -334,7 +415,8 @@ export class BotEntity {
       const toTarget = bestTarget.pos.clone().sub(this.pos);
       this.yaw = Math.atan2(toTarget.x, toTarget.z);
       if (this.fireCooldown <= 0) {
-        this.attackFlash = 0.15;
+        this.attackFlash = 0.34;
+        this.playAnimation('attack', true);
         const aimDir = bestTarget.pos
           .clone()
           .add(new THREE.Vector3(0, 0.9, 0))
@@ -419,6 +501,12 @@ export class BotEntity {
   destroy(scene: THREE.Scene): void {
     pendingBots.delete(this);
     scene.remove(this.mesh);
+    if (this.mixer && this.model3D) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.model3D);
+    }
+    this.mixer = null;
+    this.animActions.clear();
     if (this.model3D) {
       scene.remove(this.model3D);
       this.model3D = null;

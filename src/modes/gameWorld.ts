@@ -733,6 +733,7 @@ export class GameWorld {
           p.hydraChambered++;
           p.hydraChargeTimer = 0.24 / rateMult;
           soundEngine.playHydraLoad(p.hydraChambered);
+          this.viewmodel.triggerChamberClick(p.hydraChambered);
         }
       }
       if (input.altFireJustReleased && p.hydraChambered > 0) {
@@ -936,8 +937,17 @@ export class GameWorld {
               soundEngine.playHitMarker(false);
             }
             if (died) {
-              soundEngine.playGib();
-              this.gore.spawnGibExplosion(b.pos, 14);
+              const isOverkill =
+                b.lastOverkill >= 35 || /Hydra|Canister|RESONANCE|Singularity|Explosive|Railgun/i.test(wLabel);
+              if (isOverkill) {
+                b.triggerDeath(true);
+                soundEngine.playGib();
+                this.gore.spawnGibExplosion(b.pos, 14);
+              } else {
+                b.triggerDeath(false);
+                this.gore.spawnBloodSpray(b.getCenter(), 14);
+                this.gore.spawnDecal(b.pos);
+              }
               if (b.carryingFlag !== 'none') {
                 if (b.carryingFlag === 'red') this.redFlagDroppedPos = b.pos.clone();
                 if (b.carryingFlag === 'blue') this.blueFlagDroppedPos = b.pos.clone();
@@ -1000,8 +1010,9 @@ export class GameWorld {
               this.gore.spawnSparks(bot.pos, 0xff6b1a, 8, 8);
               const died = bot.takeDamage(22);
               if (died) {
-                soundEngine.playGib();
-                this.gore.spawnGibExplosion(bot.pos, 10);
+                bot.triggerDeath(false);
+                this.gore.spawnBloodSpray(bot.getCenter(), 10);
+                this.gore.spawnDecal(bot.pos);
                 this.registerKill('lava', bot.id, 'MAGMA PIT');
               }
               break;
@@ -1116,7 +1127,17 @@ export class GameWorld {
     }
 
     const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
-    this.viewmodel.update(dt, horizSpeed, this.player.grounded, this.player.zoomed, input.lookDeltaX, input.lookDeltaY);
+    this.viewmodel.update(
+      dt,
+      horizSpeed,
+      this.player.grounded,
+      this.player.zoomed,
+      input.lookDeltaX,
+      input.lookDeltaY,
+      input.moveX,
+      this.player.vel.y,
+      this.player.hydraChambered
+    );
 
     if (this.hitMarkerTimer > 0) this.hitMarkerTimer -= dt;
     if (this.announcementTimer > 0) this.announcementTimer -= dt;
