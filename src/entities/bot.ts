@@ -1,7 +1,46 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { moveAndSlide, raycastBlocks } from '../engine/physics';
 import { AABB, JumpPad, Team, Waypoint } from '../engine/types';
 import { ArchetypeId, getArchetypeTexture } from '../procgen/sprites';
+
+const enemyTemplates = new Map<ArchetypeId, THREE.Object3D>();
+let enemyLoadStarted = false;
+const pendingBots = new Set<BotEntity>();
+
+function ensureEnemiesLoaded(): void {
+  if (enemyLoadStarted) return;
+  enemyLoadStarted = true;
+  const loader = new GLTFLoader();
+  loader.load(
+    './models/enemies.glb?v=20261210_1',
+    (gltf) => {
+      const ids: ArchetypeId[] = [
+        'trooper',
+        'shredder',
+        'bastion',
+        'wraith',
+        'gladiator_red',
+        'gladiator_blue',
+        'gladiator_gold',
+      ];
+      for (const id of ids) {
+        const node = gltf.scene.getObjectByName(`enemy_${id}`);
+        if (node) {
+          enemyTemplates.set(id, node);
+        }
+      }
+      for (const bot of pendingBots) {
+        bot.attach3DModel();
+      }
+      pendingBots.clear();
+    },
+    undefined,
+    (err) => {
+      console.warn('Failed to load enemies.glb, using 2.5D sprite fallback:', err);
+    }
+  );
+}
 
 export class BotEntity {
   public id: string;
@@ -27,6 +66,7 @@ export class BotEntity {
   public deaths = 0;
 
   public mesh: THREE.Mesh;
+  public model3D: THREE.Object3D | null = null;
   private tex: THREE.CanvasTexture;
   private animTimer = 0;
   private attackFlash = 0;
@@ -79,7 +119,27 @@ export class BotEntity {
     const scale = archetype === 'bastion' ? 2.4 : 2.05;
     const geo = new THREE.PlaneGeometry(scale, scale);
     this.mesh = new THREE.Mesh(geo, mat);
+    this.sceneRef = scene;
     scene.add(this.mesh);
+
+    ensureEnemiesLoaded();
+    if (!this.attach3DModel()) {
+      pendingBots.add(this);
+    }
+  }
+
+  private sceneRef: THREE.Scene;
+
+  public attach3DModel(): boolean {
+    if (this.model3D) return true;
+    const tpl = enemyTemplates.get(this.archetype);
+    if (!tpl) return false;
+    const clone = tpl.clone();
+    clone.visible = this.alive;
+    this.model3D = clone;
+    this.sceneRef.add(clone);
+    this.mesh.visible = false;
+    return true;
   }
 
   spawnAt(pos: THREE.Vector3, yaw = 0): void {
@@ -89,7 +149,8 @@ export class BotEntity {
     this.health = this.maxHealth;
     this.alive = true;
     this.carryingFlag = 'none';
-    this.mesh.visible = true;
+    this.mesh.visible = !this.model3D;
+    if (this.model3D) this.model3D.visible = true;
     this.currentWaypoint = -1;
   }
 
@@ -104,6 +165,7 @@ export class BotEntity {
       this.deaths++;
       this.respawnTimer = this.isBotPlayer ? 3.0 : 99999;
       this.mesh.visible = false;
+      if (this.model3D) this.model3D.visible = false;
       return true;
     }
     return false;
@@ -119,6 +181,24 @@ export class BotEntity {
 
   updateSprite(cameraPos: THREE.Vector3, dt: number): void {
     if (!this.alive) return;
+
+    this.animTimer += dt;
+    if (this.attackFlash > 0) this.attackFlash -= dt;
+    if (this.painFlash > 0) this.painFlash -= dt;
+
+    if (this.model3D) {
+      this.mesh.visible = false;
+      this.model3D.visible = true;
+      const moving = Math.hypot(this.vel.x, this.vel.z) > 1.0;
+      const hoverBob = this.archetype === 'wraith' ? Math.sin(this.animTimer * 3.5) * 0.14 : moving ? Math.abs(Math.sin(this.animTimer * 9)) * 0.07 : 0;
+      this.model3D.position.set(this.pos.x, this.pos.y + hoverBob, this.pos.z);
+      this.model3D.rotation.y = this.yaw;
+      this.model3D.rotation.z = moving && this.archetype !== 'wraith' ? Math.sin(this.animTimer * 9) * 0.05 : 0;
+      const painScale = this.painFlash > 0 ? 1.08 : 1.0;
+      this.model3D.scale.setScalar(painScale);
+      return;
+    }
+
     this.mesh.position.set(this.pos.x, this.pos.y + this.height * 0.52, this.pos.z);
 
     // Billboard Y-axis toward camera
@@ -337,7 +417,12 @@ export class BotEntity {
   }
 
   destroy(scene: THREE.Scene): void {
+    pendingBots.delete(this);
     scene.remove(this.mesh);
+    if (this.model3D) {
+      scene.remove(this.model3D);
+      this.model3D = null;
+    }
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
     this.tex.dispose();
