@@ -13,7 +13,7 @@ function ensureEnemiesLoaded(): void {
   enemyLoadStarted = true;
   const loader = new GLTFLoader();
   loader.load(
-    './models/enemies.glb?v=20261210_1',
+    './models/enemies.glb?v=20261210_2',
     (gltf) => {
       const ids: ArchetypeId[] = [
         'trooper',

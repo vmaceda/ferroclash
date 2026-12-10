@@ -608,7 +608,8 @@ export class GameWorld {
             .addScaledVector(right, Math.cos(ang) * spread)
             .addScaledVector(up, Math.sin(ang) * spread)
             .normalize();
-          this.projectiles.spawnProjectile('rocket', 'player', p.team, 'Hydra-6 Salvo', spawnPos, dir.multiplyScalar(34), dmgMult, p.augments.splashRadiusMult);
+          const pKind = count > 1 ? 'micro_rocket' : 'rocket';
+          this.projectiles.spawnProjectile(pKind, 'player', p.team, 'Hydra-6 Salvo', spawnPos, dir.multiplyScalar(36), dmgMult, p.augments.splashRadiusMult);
         }
         return;
       }
@@ -677,7 +678,7 @@ export class GameWorld {
         this.projectiles.spawnProjectile('sludge_mega', 'player', p.team, 'Mega Sludge', spawnPos, aimDir.clone().multiplyScalar(22).add(new THREE.Vector3(0, 4, 0)), dmgMult, p.augments.splashRadiusMult);
       } else if (wId === 'singularity') {
         // Gravity Repulsor Pulse: launch all enemies in front skyward!
-        this.projectiles.spawnShockwaveRing(eye.clone().addScaledVector(aimDir, 1.5), 0xec4899, 10, aimDir, 0.38);
+        this.projectiles.spawnRepulsorWave(eye.clone().addScaledVector(aimDir, 1.5), aimDir);
         for (const t of targets) {
           if (!t.alive || t.id === 'player') continue;
           const dist = t.center.distanceTo(eye);

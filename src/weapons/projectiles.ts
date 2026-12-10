@@ -7,6 +7,7 @@ import { GoreSystem } from '../entities/gore';
 
 export type ProjectileKind =
   | 'rocket'
+  | 'micro_rocket'
   | 'shard'
   | 'canister'
   | 'prism_orb'
@@ -45,18 +46,22 @@ interface BeamTrail {
 }
 
 interface AcidPool {
-  mesh: THREE.Mesh;
+  mesh: THREE.Group;
+  innerMesh: THREE.Mesh;
+  outerMesh: THREE.Mesh;
   pos: THREE.Vector3;
   radius: number;
   life: number;
   ownerId: string;
   ownerTeam: Team;
   tickTimer: number;
+  vaporTimer: number;
 }
 
 interface ExplosionFlash {
   light: THREE.PointLight;
   sphere: THREE.Mesh;
+  coreSphere?: THREE.Mesh;
   life: number;
   maxLife: number;
 }
@@ -66,6 +71,12 @@ interface ShockwaveRing {
   life: number;
   maxLife: number;
   maxScale: number;
+}
+
+interface LightningArc {
+  line: THREE.Line;
+  life: number;
+  maxLife: number;
 }
 
 export interface DamageableTarget {
@@ -87,6 +98,7 @@ export class ProjectileSystem {
   private pools: AcidPool[] = [];
   private flashes: ExplosionFlash[] = [];
   private rings: ShockwaveRing[] = [];
+  private lightningArcs: LightningArc[] = [];
   private templates = new Map<ProjectileKind, THREE.Object3D>();
   private nextId = 1;
 
@@ -97,10 +109,10 @@ export class ProjectileSystem {
   private loadProjectileModels(): void {
     const loader = new GLTFLoader();
     loader.load(
-      './models/projectiles.glb?v=20261210_1',
+      './models/projectiles.glb?v=20261210_2',
       (gltf) => {
         const kinds: ProjectileKind[] = [
-          'rocket', 'shard', 'canister', 'prism_orb',
+          'rocket', 'micro_rocket', 'shard', 'canister', 'prism_orb',
           'cleaver', 'cleaver_exp', 'sludge', 'sludge_mega',
           'singularity', 'enemy_bolt',
         ];
@@ -142,6 +154,12 @@ export class ProjectileSystem {
         size = 0.22;
         damage = 75 * damageMult;
         splashRadius = 5.2 * splashMult;
+        break;
+      case 'micro_rocket':
+        color = 0xff7a2f;
+        size = 0.15;
+        damage = 48 * damageMult;
+        splashRadius = 3.8 * splashMult;
         break;
       case 'shard':
         color = 0xfbbf24;
@@ -255,17 +273,57 @@ export class ProjectileSystem {
     return p;
   }
 
-  spawnBeam(start: THREE.Vector3, end: THREE.Vector3, color: number, thickness = 0.08): void {
+  spawnBeam(start: THREE.Vector3, end: THREE.Vector3, color: number, thickness = 0.08, dualCore = false): void {
     const dist = start.distanceTo(end);
     if (dist < 0.1) return;
     const geo = new THREE.CylinderGeometry(thickness, thickness, dist, 6);
     geo.rotateX(Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, toneMapped: false });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(start).lerp(end, 0.5);
     mesh.lookAt(end);
     this.scene.add(mesh);
     this.beams.push({ line: mesh, life: 0.25, maxLife: 0.25 });
+
+    if (dualCore) {
+      const innerGeo = new THREE.CylinderGeometry(thickness * 0.42, thickness * 0.42, dist, 6);
+      innerGeo.rotateX(Math.PI / 2);
+      const innerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.98, toneMapped: false });
+      const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+      innerMesh.position.copy(mesh.position);
+      innerMesh.lookAt(end);
+      this.scene.add(innerMesh);
+      this.beams.push({ line: innerMesh, life: 0.22, maxLife: 0.22 });
+    }
+  }
+
+  spawnElectricArcs(center: THREE.Vector3, color: number, count = 5, radius = 3.2): void {
+    for (let a = 0; a < count; a++) {
+      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+      const pts: THREE.Vector3[] = [center.clone()];
+      const segments = 5;
+      for (let s = 1; s <= segments; s++) {
+        const frac = s / segments;
+        const p = center.clone().addScaledVector(dir, radius * frac);
+        if (s < segments) {
+          p.x += (Math.random() - 0.5) * radius * 0.35;
+          p.y += (Math.random() - 0.5) * radius * 0.35;
+          p.z += (Math.random() - 0.5) * radius * 0.35;
+        }
+        pts.push(p);
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
+      const line = new THREE.Line(geo, mat);
+      this.scene.add(line);
+      this.lightningArcs.push({ line, life: 0.24, maxLife: 0.24 });
+    }
+  }
+
+  spawnRepulsorWave(origin: THREE.Vector3, dir: THREE.Vector3): void {
+    this.spawnShockwaveRing(origin, 0xa855f7, 9.5, dir, 0.38);
+    this.spawnShockwaveRing(origin.clone().addScaledVector(dir, 0.45), 0xf0abfc, 7.0, dir, 0.32);
+    this.spawnElectricArcs(origin, 0xc084fc, 5, 3.2);
   }
 
   fireHitscan(
@@ -298,7 +356,7 @@ export class ProjectileSystem {
           const closest = origin.clone().addScaledVector(dir, proj);
           if (closest.distanceTo(pr.pos) < pr.radius + 0.55) {
             // RESONANCE COMBO!
-            this.spawnBeam(origin, pr.pos, 0x00ffff, 0.12);
+            this.spawnBeam(origin, pr.pos, 0x00ffff, 0.14, true);
             soundEngine.playResonanceCombo();
             this.detonateExplosion(pr.pos, 11.5, 165, ownerId, ownerTeam, 'RESONANCE COMBO', 0x00ffff, targets);
             this.removeProjectile(i);
@@ -308,17 +366,25 @@ export class ProjectileSystem {
       }
     }
 
-    this.spawnBeam(origin, endPoint, color, pierce ? 0.1 : 0.06);
-    // Void-Piercer Railgun: electromagnetic energy rings along the rail beam
+    this.spawnBeam(origin, endPoint, color, pierce ? 0.11 : 0.07, true);
+    // Void-Piercer Railgun: 5 electromagnetic energy rings spaced along the rail beam
     if (pierce && hitDist > 4) {
-      for (const frac of [0.22, 0.5, 0.78]) {
+      for (const frac of [0.15, 0.32, 0.5, 0.68, 0.85]) {
         const ringPos = origin.clone().addScaledVector(dir, hitDist * frac);
-        this.spawnShockwaveRing(ringPos, 0xa855f7, 1.35, dir, 0.28);
+        this.spawnShockwaveRing(ringPos, 0xa855f7, 1.45, dir, 0.3);
       }
     }
     if (wallHit) {
-      this.gore.spawnSparks(wallHit.point, color, pierce ? 14 : 10, pierce ? 9 : 6);
-      this.spawnShockwaveRing(wallHit.point.clone().addScaledVector(wallHit.normal, 0.05), color, pierce ? 1.8 : 1.1, wallHit.normal, 0.22);
+      if (pierce) {
+        this.gore.spawnSparkCone(wallHit.point, wallHit.normal, 0xc084fc, 14, 11);
+        this.gore.spawnSurfaceDecal(wallHit.point, wallHit.normal, 'rail', 1.35);
+        this.spawnShockwaveRing(wallHit.point.clone().addScaledVector(wallHit.normal, 0.05), 0xa855f7, 2.1, wallHit.normal, 0.28);
+      } else {
+        this.gore.spawnSparkCone(wallHit.point, wallHit.normal, 0x00e5ff, 10, 8);
+        this.gore.spawnSurfaceDecal(wallHit.point, wallHit.normal, 'scorch', 0.9);
+        this.spawnElectricArcs(wallHit.point, 0x00e5ff, 4, 1.8);
+        this.spawnShockwaveRing(wallHit.point.clone().addScaledVector(wallHit.normal, 0.05), 0x00e5ff, 1.3, wallHit.normal, 0.24);
+      }
     }
 
     let hitEnemy = false;
@@ -388,44 +454,80 @@ export class ProjectileSystem {
     ownerTeam: Team,
     weaponLabel: string,
     color: number,
-    targets: DamageableTarget[]
+    targets: DamageableTarget[],
+    surfaceNormal?: THREE.Vector3
   ): void {
-    const light = new THREE.PointLight(color, 8, radius * 2.6);
-    light.position.copy(pos);
-    this.scene.add(light);
-
-    const sphere = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 0.35, 12, 12),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.4), transparent: true, opacity: 0.8, toneMapped: false })
-    );
-    sphere.position.copy(pos);
-    this.scene.add(sphere);
-    this.flashes.push({ light, sphere, life: 0.3, maxLife: 0.3 });
-
-    // Impact profile VFX per weapon archetype
     const isResonance = weaponLabel.includes('RESONANCE');
     const isSingularity = weaponLabel.includes('Singularity');
     const isSludge = weaponLabel.includes('Sludge');
     const isHeavyExplosive = weaponLabel.includes('Hydra') || weaponLabel.includes('Canister') || weaponLabel.includes('Cleaver');
 
+    const light = new THREE.PointLight(color, isResonance || isSingularity ? 10 : 8, radius * 2.8);
+    light.position.copy(pos);
+    this.scene.add(light);
+
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 0.34, 12, 12),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(isSingularity ? 0x581c87 : color).multiplyScalar(1.4),
+        transparent: true,
+        opacity: 0.78,
+        toneMapped: false,
+      })
+    );
+    sphere.position.copy(pos);
+    this.scene.add(sphere);
+
+    let coreSphere: THREE.Mesh | undefined;
+    if (isHeavyExplosive || isResonance) {
+      coreSphere = new THREE.Mesh(
+        new THREE.SphereGeometry(radius * 0.18, 10, 10),
+        new THREE.MeshBasicMaterial({
+          color: isResonance ? 0xe0f2fe : 0xfef08a,
+          transparent: true,
+          opacity: 0.95,
+          toneMapped: false,
+        })
+      );
+      coreSphere.position.copy(pos);
+      this.scene.add(coreSphere);
+    }
+
+    this.flashes.push({ light, sphere, coreSphere, life: 0.32, maxLife: 0.32 });
+
+    const decalNormal = surfaceNormal ?? new THREE.Vector3(0, 1, 0);
+
     if (isResonance) {
-      this.spawnShockwaveRing(pos, 0x00e5ff, radius * 1.4, undefined, 0.42);
-      this.spawnShockwaveRing(pos, 0xa855f7, radius * 1.1, new THREE.Vector3(0.4, 0.7, 0.4).normalize(), 0.36);
+      // 03. Prism Resonance Implosion: 3 tilted cyan/violet shockwave rings + arcing electric discharge
+      this.spawnShockwaveRing(pos, 0x00e5ff, radius * 1.45, undefined, 0.44);
+      this.spawnShockwaveRing(pos, 0xa855f7, radius * 1.2, new THREE.Vector3(0.4, 0.7, 0.4).normalize(), 0.38);
+      this.spawnShockwaveRing(pos, 0x38bdf8, radius * 0.95, new THREE.Vector3(-0.5, 0.6, 0.3).normalize(), 0.32);
+      this.spawnElectricArcs(pos, 0x00ffff, 7, 5.5);
+      this.spawnElectricArcs(pos, 0xa855f7, 5, 4.5);
       this.gore.spawnSparks(pos, 0x00e5ff, 18, 15);
       this.gore.spawnSparks(pos, 0xa855f7, 12, 12);
     } else if (isSingularity) {
-      this.spawnShockwaveRing(pos, 0xec4899, radius * 1.35, undefined, 0.46);
-      this.spawnShockwaveRing(pos, 0xa855f7, radius * 0.95, new THREE.Vector3(0.3, 0.9, 0.2).normalize(), 0.38);
+      // 07. Singularity Collapse Detonation: dark-violet implosion + 3 distortion ripples + electric arcs
+      this.spawnShockwaveRing(pos, 0xec4899, radius * 1.35, undefined, 0.48);
+      this.spawnShockwaveRing(pos, 0xa855f7, radius * 1.05, new THREE.Vector3(0.3, 0.9, 0.2).normalize(), 0.4);
+      this.spawnShockwaveRing(pos, 0xf0abfc, radius * 0.75, new THREE.Vector3(-0.3, 0.85, -0.25).normalize(), 0.34);
+      this.spawnElectricArcs(pos, 0xa855f7, 6, 5.0);
       this.gore.spawnSparks(pos, 0xc084fc, 22, 14);
     } else if (isSludge) {
-      this.spawnShockwaveRing(pos, 0x4ade80, radius * 0.9, undefined, 0.3);
-      this.gore.spawnSparks(pos, 0x4ade80, 14, 10);
+      // 05. Caustic Sludge Mega-Glob Impact: foaming green splash + toxic green vapor + acid decal
+      this.spawnShockwaveRing(pos, 0x4ade80, radius * 0.95, surfaceNormal, 0.32);
+      this.gore.spawnSmokePlume(pos, 0x4ade80, 5, 2.2);
+      this.gore.spawnSparks(pos, 0x4ade80, 16, 10);
+      if (surfaceNormal) this.gore.spawnSurfaceDecal(pos, decalNormal, 'acid', 1.6);
     } else {
-      this.spawnShockwaveRing(pos, color, radius * 1.05, undefined, 0.32);
+      // 01/02/04. Hydra-6 / Canister / Explosive Cleaver: fiery expansion + dark smoke plumes + shrapnel + scorch crater
+      this.spawnShockwaveRing(pos, color, radius * 1.1, surfaceNormal, 0.34);
+      this.gore.spawnSmokePlume(pos, 0x1f2937, 5, 3.5);
       this.gore.spawnSparks(pos, color, isHeavyExplosive ? 18 : 14, isHeavyExplosive ? 14 : 12);
       if (isHeavyExplosive) {
-        this.gore.spawnSparks(pos, 0xfbbf24, 8, 10);
+        this.gore.spawnSparks(pos, 0xfbbf24, 10, 11);
       }
+      if (surfaceNormal) this.gore.spawnSurfaceDecal(pos, decalNormal, 'scorch', 1.8);
     }
 
     for (const t of targets) {
@@ -449,20 +551,30 @@ export class ProjectileSystem {
   }
 
   private spawnAcidPool(pos: THREE.Vector3, ownerId: string, ownerTeam: Team): void {
-    const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.4, 1.4, 0.08, 10),
-      new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.72 })
+    const group = new THREE.Group();
+    const outerMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.5, 1.5, 0.05, 14),
+      new THREE.MeshBasicMaterial({ color: 0x15803d, transparent: true, opacity: 0.75 })
     );
-    mesh.position.set(pos.x, Math.max(0.05, pos.y), pos.z);
-    this.scene.add(mesh);
+    const innerMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 0.95, 0.07, 12),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.88, toneMapped: false })
+    );
+    group.add(outerMesh);
+    group.add(innerMesh);
+    group.position.set(pos.x, Math.max(0.05, pos.y), pos.z);
+    this.scene.add(group);
     this.pools.push({
-      mesh,
+      mesh: group,
+      innerMesh,
+      outerMesh,
       pos: pos.clone(),
-      radius: 1.5,
+      radius: 1.55,
       life: 5.5,
       ownerId,
       ownerTeam,
       tickTimer: 0,
+      vaporTimer: 0.4,
     });
   }
 
@@ -567,19 +679,28 @@ export class ProjectileSystem {
           }
           p.bouncesLeft--;
           soundEngine.playRicochet();
-          this.gore.spawnSparks(p.pos, p.kind === 'cleaver' ? 0xf97316 : 0xfbbf24, 7, 8);
+          if (p.kind === 'cleaver') {
+            this.gore.spawnSparkCone(p.pos, col.normal, 0xf97316, 10, 11);
+            this.gore.spawnSparkCone(p.pos, col.normal, 0xfef08a, 4, 9);
+            this.gore.spawnSurfaceDecal(p.pos, col.normal, 'gouge', 1.1);
+          } else {
+            this.gore.spawnSparkCone(p.pos, col.normal, 0xfbbf24, 9, 12);
+            this.gore.spawnSurfaceDecal(p.pos, col.normal, 'scorch', 0.65);
+          }
         } else {
           if (p.kind === 'canister') {
             soundEngine.playExplosion(false);
-            this.detonateExplosion(p.pos, p.splashRadius, p.damage, p.ownerId, p.ownerTeam, p.weaponLabel, 0xf59e0b, targets);
-            for (let s = 0; s < 10; s++) {
+            this.detonateExplosion(p.pos, p.splashRadius, p.damage, p.ownerId, p.ownerTeam, p.weaponLabel, 0xf59e0b, targets, col.normal);
+            for (let s = 0; s < 12; s++) {
               const sDir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.6 + 0.1, Math.random() - 0.5).normalize();
               this.spawnProjectile('shard', p.ownerId, p.ownerTeam, p.weaponLabel, p.pos.clone().addScaledVector(col.normal, 0.3), sDir.multiplyScalar(32));
             }
           } else if (p.kind === 'sludge') {
+            this.gore.spawnSparkCone(p.pos, col.normal, 0x4ade80, 8, 7);
+            this.gore.spawnSurfaceDecal(p.pos, col.normal, 'acid', 1.1);
             this.spawnAcidPool(p.pos, p.ownerId, p.ownerTeam);
           } else if (p.kind === 'sludge_mega') {
-            this.detonateExplosion(p.pos, p.splashRadius, p.damage, p.ownerId, p.ownerTeam, p.weaponLabel, 0x22c55e, targets);
+            this.detonateExplosion(p.pos, p.splashRadius, p.damage, p.ownerId, p.ownerTeam, p.weaponLabel, 0x22c55e, targets, col.normal);
             for (let s = 0; s < 5; s++) {
               const off = new THREE.Vector3((Math.random() - 0.5) * 4, 0.1, (Math.random() - 0.5) * 4);
               this.spawnAcidPool(p.pos.clone().add(off), p.ownerId, p.ownerTeam);
@@ -594,10 +715,11 @@ export class ProjectileSystem {
               p.ownerTeam,
               p.weaponLabel,
               p.color,
-              targets
+              targets,
+              col.normal
             );
           } else {
-            this.gore.spawnSparks(p.pos, p.color, 7, 6);
+            this.gore.spawnSparkCone(p.pos, col.normal, p.color, 7, 7);
           }
           this.removeProjectile(i);
         }
@@ -609,12 +731,21 @@ export class ProjectileSystem {
       const pool = this.pools[i];
       pool.life -= dt;
       pool.tickTimer -= dt;
+      pool.vaporTimer -= dt;
       if (pool.life <= 0) {
         this.scene.remove(pool.mesh);
-        pool.mesh.geometry.dispose();
-        (pool.mesh.material as THREE.Material).dispose();
+        pool.innerMesh.geometry.dispose();
+        (pool.innerMesh.material as THREE.Material).dispose();
+        pool.outerMesh.geometry.dispose();
+        (pool.outerMesh.material as THREE.Material).dispose();
         this.pools.splice(i, 1);
         continue;
+      }
+      const pulse = 0.92 + Math.sin(pool.life * 8) * 0.08;
+      pool.innerMesh.scale.set(pulse, 1, pulse);
+      if (pool.vaporTimer <= 0) {
+        pool.vaporTimer = 0.75;
+        this.gore.spawnSmokePlume(pool.pos, 0x4ade80, 1, 1.6);
       }
       if (pool.tickTimer <= 0) {
         pool.tickTimer = 0.35;
@@ -651,12 +782,21 @@ export class ProjectileSystem {
         this.scene.remove(f.sphere);
         f.sphere.geometry.dispose();
         (f.sphere.material as THREE.Material).dispose();
+        if (f.coreSphere) {
+          this.scene.remove(f.coreSphere);
+          f.coreSphere.geometry.dispose();
+          (f.coreSphere.material as THREE.Material).dispose();
+        }
         this.flashes.splice(i, 1);
       } else {
         const t = f.life / f.maxLife;
-        f.light.intensity = 7 * t;
+        f.light.intensity = 8 * t;
         f.sphere.scale.setScalar(1 + (1 - t) * 2.2);
-        (f.sphere.material as THREE.MeshBasicMaterial).opacity = t * 0.7;
+        (f.sphere.material as THREE.MeshBasicMaterial).opacity = t * 0.72;
+        if (f.coreSphere) {
+          f.coreSphere.scale.setScalar(1 + (1 - t) * 1.4);
+          (f.coreSphere.material as THREE.MeshBasicMaterial).opacity = t * 0.95;
+        }
       }
     }
 
@@ -673,6 +813,20 @@ export class ProjectileSystem {
         const prog = 1 - r.life / r.maxLife;
         r.mesh.scale.setScalar(0.5 + prog * r.maxScale);
         (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - prog) * 0.85;
+      }
+    }
+
+    // Update lightning arcs
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      const a = this.lightningArcs[i];
+      a.life -= dt;
+      if (a.life <= 0) {
+        this.scene.remove(a.line);
+        a.line.geometry.dispose();
+        (a.line.material as THREE.Material).dispose();
+        this.lightningArcs.splice(i, 1);
+      } else {
+        (a.line.material as THREE.LineBasicMaterial).opacity = a.life / a.maxLife;
       }
     }
   }
@@ -692,24 +846,37 @@ export class ProjectileSystem {
     }
     for (const p of this.pools) {
       this.scene.remove(p.mesh);
-      p.mesh.geometry.dispose();
-      (p.mesh.material as THREE.Material).dispose();
+      p.innerMesh.geometry.dispose();
+      (p.innerMesh.material as THREE.Material).dispose();
+      p.outerMesh.geometry.dispose();
+      (p.outerMesh.material as THREE.Material).dispose();
     }
     for (const f of this.flashes) {
       this.scene.remove(f.light);
       this.scene.remove(f.sphere);
       f.sphere.geometry.dispose();
       (f.sphere.material as THREE.Material).dispose();
+      if (f.coreSphere) {
+        this.scene.remove(f.coreSphere);
+        f.coreSphere.geometry.dispose();
+        (f.coreSphere.material as THREE.Material).dispose();
+      }
     }
     for (const r of this.rings) {
       this.scene.remove(r.mesh);
       r.mesh.geometry.dispose();
       (r.mesh.material as THREE.Material).dispose();
     }
+    for (const a of this.lightningArcs) {
+      this.scene.remove(a.line);
+      a.line.geometry.dispose();
+      (a.line.material as THREE.Material).dispose();
+    }
     this.projectiles = [];
     this.beams = [];
     this.pools = [];
     this.flashes = [];
     this.rings = [];
+    this.lightningArcs = [];
   }
 }

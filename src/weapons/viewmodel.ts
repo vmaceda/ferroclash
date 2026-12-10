@@ -10,6 +10,10 @@ export class WeaponViewmodel {
   private spriteMat: THREE.MeshBasicMaterial;
   private modelGroup = new THREE.Group();
   private weaponModels = new Map<WeaponId, THREE.Object3D>();
+  private sawbladeNode?: THREE.Object3D;
+  private singularityHalo?: THREE.Object3D;
+  private singularityCore?: THREE.Object3D;
+  private prismCrystal?: THREE.Object3D;
   private currentWeapon: WeaponId = 'hydra';
   private flashMesh: THREE.Mesh;
   private flashMat: THREE.MeshBasicMaterial;
@@ -85,7 +89,7 @@ export class WeaponViewmodel {
   private loadWeaponsModel(): void {
     const loader = new GLTFLoader();
     loader.load(
-      './models/weapons.glb?v=20261210_2',
+      './models/weapons.glb?v=20261210_3',
       (gltf) => {
         const root = gltf.scene;
         const ids: WeaponId[] = ['hydra', 'shredder', 'prism', 'cleaver', 'sludge', 'railgun', 'singularity'];
@@ -101,6 +105,12 @@ export class WeaponViewmodel {
                 child.frustumCulled = false;
               }
             });
+            if (id === 'cleaver') this.sawbladeNode = node.getObjectByName('C_Sawblade');
+            if (id === 'singularity') {
+              this.singularityHalo = node.getObjectByName('X_Halo');
+              this.singularityCore = node.getObjectByName('X_BlackHole');
+            }
+            if (id === 'prism') this.prismCrystal = node.getObjectByName('P_Crystal');
             this.modelGroup.add(node);
             this.weaponModels.set(id, node);
           }
@@ -182,6 +192,21 @@ export class WeaponViewmodel {
 
     const bobX = Math.cos(this.bobPhase * 0.5) * (grounded && moveSpeed > 1 ? 0.022 : 0.004);
     const bobY = Math.sin(this.bobPhase) * (grounded && moveSpeed > 1 ? 0.018 : 0.004);
+
+    if (this.sawbladeNode && this.currentWeapon === 'cleaver') {
+      this.sawbladeNode.rotation.x += dt * (8 + this.recoil * 40);
+    }
+    if (this.singularityHalo && this.currentWeapon === 'singularity') {
+      this.singularityHalo.rotation.z += dt * 4.5;
+      this.singularityHalo.rotation.y += dt * 2.2;
+      if (this.singularityCore) {
+        const pulse = 1.0 + Math.sin(this.bobPhase * 2) * 0.08;
+        this.singularityCore.scale.setScalar(pulse);
+      }
+    }
+    if (this.prismCrystal && this.currentWeapon === 'prism') {
+      this.prismCrystal.rotation.y += dt * 2.5;
+    }
 
     this.group.position.set(
       0.14 + bobX + this.swayX,
