@@ -32,45 +32,84 @@ export interface TextureSet {
   jumpPad: THREE.MeshBasicMaterial;
 }
 
-export function createProceduralMaterials(): TextureSet {
-  // 1. Riveted Steel Wall
-  const [cSteel, sCtx] = makeCanvas(128);
-  sCtx.fillStyle = '#252932';
-  sCtx.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 600; i++) {
-    sCtx.fillStyle = i % 2 === 0 ? '#2e333e' : '#1d2028';
-    sCtx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+export function createLavaMaterial(): THREE.MeshBasicMaterial {
+  const [cLava, ctx] = makeCanvas(128);
+  ctx.fillStyle = '#3b120c';
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Glowing molten magma veins & pools
+  for (let i = 0; i < 42; i++) {
+    const x = (i * 37) % 128;
+    const y = (i * 73) % 128;
+    const r = 10 + (i % 14);
+    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+    g.addColorStop(0, '#fef08a');
+    g.addColorStop(0.45, '#ff6b1a');
+    g.addColorStop(1, 'rgba(124, 24, 12, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
   }
-  sCtx.strokeStyle = '#14171d';
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, 32);
+  ctx.bezierCurveTo(42, 16, 86, 48, 128, 32);
+  ctx.moveTo(0, 96);
+  ctx.bezierCurveTo(42, 112, 86, 80, 128, 96);
+  ctx.stroke();
+
+  const tex = toTex(cLava, 2, 2);
+  return new THREE.MeshBasicMaterial({
+    map: tex,
+    color: new THREE.Color(0xffaa44).multiplyScalar(1.35),
+    toneMapped: false,
+  });
+}
+
+export function createProceduralMaterials(): TextureSet {
+  // 1. Riveted Rusted Steel Wall
+  const [cSteel, sCtx] = makeCanvas(128);
+  sCtx.fillStyle = '#4a515e';
+  sCtx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 700; i++) {
+    sCtx.fillStyle = i % 5 === 0 ? '#7c4a2d' : i % 2 === 0 ? '#5c6473' : '#3a404c';
+    sCtx.fillRect((i * 53) % 128, (i * 97) % 128, 2, 2);
+  }
+  sCtx.strokeStyle = '#252932';
   sCtx.lineWidth = 3;
   sCtx.strokeRect(2, 2, 124, 124);
   sCtx.strokeRect(2, 64, 124, 60);
-  // Rivets
-  sCtx.fillStyle = '#4e586b';
+  // Rivets along seams
+  sCtx.fillStyle = '#8b95a8';
   for (let x = 10; x < 124; x += 22) {
-    sCtx.fillRect(x, 8, 3, 3);
+    sCtx.fillRect(x, 7, 3, 3);
     sCtx.fillRect(x, 56, 3, 3);
     sCtx.fillRect(x, 70, 3, 3);
     sCtx.fillRect(x, 118, 3, 3);
   }
 
-  // 2. Gothic-Industrial Trim
+  // 2. Industrial Gothic Arch Trim
   const [cTrim, tCtx] = makeCanvas(128);
-  tCtx.fillStyle = '#1b1d24';
+  tCtx.fillStyle = '#464c58';
   tCtx.fillRect(0, 0, 128, 128);
-  tCtx.fillStyle = '#383d4a';
-  tCtx.fillRect(8, 8, 112, 112);
-  tCtx.fillStyle = '#16181e';
-  tCtx.fillRect(18, 18, 92, 92);
-  tCtx.fillStyle = '#ff5a1f';
-  tCtx.fillRect(18, 18, 92, 4);
-  tCtx.fillRect(18, 106, 92, 4);
+  for (let x = 12; x < 120; x += 36) {
+    tCtx.fillStyle = '#242830';
+    tCtx.fillRect(x, 22, 26, 84);
+    tCtx.beginPath();
+    tCtx.arc(x + 13, 22, 13, Math.PI, 0);
+    tCtx.fill();
+  }
+  tCtx.fillStyle = '#d97706';
+  tCtx.fillRect(0, 6, 128, 5);
+  tCtx.fillRect(0, 116, 128, 5);
 
-  // 3. Hazard Stripes
+  // 3. Weathered Hazard Stripes
   const [cHaz, hCtx] = makeCanvas(128);
-  hCtx.fillStyle = '#1a1a1a';
+  hCtx.fillStyle = '#1a1d24';
   hCtx.fillRect(0, 0, 128, 128);
-  hCtx.fillStyle = '#e59a1a';
+  hCtx.fillStyle = '#eab308';
   for (let i = -128; i < 256; i += 32) {
     hCtx.beginPath();
     hCtx.moveTo(i, 0);
@@ -81,49 +120,66 @@ export function createProceduralMaterials(): TextureSet {
     hCtx.fill();
   }
 
-  // 4. Grated Catwalk
+  // 4. Oxidized Grated Iron
   const [cGrate, gCtx] = makeCanvas(64);
-  gCtx.fillStyle = '#15181e';
+  gCtx.fillStyle = '#282423';
   gCtx.fillRect(0, 0, 64, 64);
-  gCtx.fillStyle = '#3c4350';
+  gCtx.fillStyle = '#6b5344';
   for (let y = 0; y < 64; y += 8) {
     gCtx.fillRect(0, y, 64, 3);
     gCtx.fillRect(y, 0, 3, 64);
   }
+  gCtx.fillStyle = '#857062';
+  for (let y = 0; y < 64; y += 16) {
+    gCtx.fillRect(0, y, 64, 1);
+    gCtx.fillRect(y, 0, 1, 64);
+  }
 
-  // 5. Glowing Energy Conduit
+  // 5. Glowing Energy Conduits
   const [cCond, conCtx] = makeCanvas(128);
-  conCtx.fillStyle = '#191d26';
+  conCtx.fillStyle = '#262c38';
   conCtx.fillRect(0, 0, 128, 128);
+  conCtx.fillStyle = '#d97706';
+  conCtx.fillRect(22, 0, 12, 128);
   conCtx.fillStyle = '#00e5ff';
   conCtx.fillRect(54, 0, 20, 128);
   conCtx.fillStyle = '#b4ffff';
   conCtx.fillRect(60, 0, 8, 128);
+  conCtx.fillStyle = '#f59e0b';
+  conCtx.fillRect(96, 0, 10, 128);
 
-  // 6. Brutalist Floor Tiles
+  // 6. Chipped Reinforced Brutalist Concrete Floor
   const [cFloor, fCtx] = makeCanvas(128);
-  fCtx.fillStyle = '#1e2129';
+  fCtx.fillStyle = '#565c68';
   fCtx.fillRect(0, 0, 128, 128);
-  fCtx.strokeStyle = '#12141a';
+  fCtx.strokeStyle = '#383d47';
   fCtx.lineWidth = 4;
   fCtx.strokeRect(0, 0, 64, 64);
   fCtx.strokeRect(64, 0, 64, 64);
   fCtx.strokeRect(0, 64, 64, 64);
   fCtx.strokeRect(64, 64, 64, 64);
-  fCtx.fillStyle = '#292e3a';
-  fCtx.fillRect(6, 6, 52, 52);
-  fCtx.fillRect(70, 70, 52, 52);
+  fCtx.fillStyle = '#686f7c';
+  fCtx.fillRect(5, 5, 54, 54);
+  fCtx.fillRect(69, 69, 54, 54);
+  fCtx.strokeStyle = '#383d47';
+  fCtx.lineWidth = 1;
+  fCtx.beginPath();
+  fCtx.moveTo(14, 18);
+  fCtx.lineTo(36, 40);
+  fCtx.moveTo(82, 22);
+  fCtx.lineTo(108, 48);
+  fCtx.stroke();
 
   // 7. Team Red & Blue Base Walls
   const [cRed, rCtx] = makeCanvas(128);
   rCtx.drawImage(cSteel, 0, 0);
-  rCtx.fillStyle = 'rgba(220, 38, 38, 0.55)';
-  rCtx.fillRect(0, 48, 128, 32);
+  rCtx.fillStyle = 'rgba(220, 38, 38, 0.62)';
+  rCtx.fillRect(0, 44, 128, 40);
 
   const [cBlue, bCtx] = makeCanvas(128);
   bCtx.drawImage(cSteel, 0, 0);
-  bCtx.fillStyle = 'rgba(37, 99, 235, 0.55)';
-  bCtx.fillRect(0, 48, 128, 32);
+  bCtx.fillStyle = 'rgba(37, 99, 235, 0.62)';
+  bCtx.fillRect(0, 44, 128, 40);
 
   // 8. Jump Pad Chevron
   const [cJump, jCtx] = makeCanvas(64);

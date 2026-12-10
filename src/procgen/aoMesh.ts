@@ -121,7 +121,7 @@ export function buildBakedAOLevelGroup(
 
     if (matKey === 'floor') cTint.setHex(theme.floorTint);
     else if (matKey === 'trim') cTint.setHex(theme.trimTint);
-    else if (matKey === 'conduit') cTint.setHex(theme.accent);
+    else if (matKey === 'conduit') cTint.setHex(theme.steelTint);
     else if (matKey === 'steel') cTint.setHex(theme.steelTint);
     else cTint.setHex(0xffffff);
 
@@ -198,8 +198,9 @@ export function buildBakedAOLevelGroup(
       (cloned as THREE.MeshStandardMaterial).vertexColors = true;
     }
     if (matKey === 'conduit' && cloned instanceof THREE.MeshStandardMaterial) {
+      cloned.emissiveMap = cloned.map;
       cloned.emissive.setHex(theme.accent);
-      cloned.emissiveIntensity = 1.4;
+      cloned.emissiveIntensity = 0.85;
     }
     const mesh = new THREE.Mesh(geo, cloned);
     group.add(mesh);

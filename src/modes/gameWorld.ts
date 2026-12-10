@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { soundEngine } from '../engine/audio';
 import { InputManager, InputState } from '../engine/input';
 import { raycastBlocks } from '../engine/physics';
@@ -22,7 +23,7 @@ import { Player } from '../entities/player';
 import { buildBakedAOLevelGroup } from '../procgen/aoMesh';
 import { generateLevel } from '../procgen/levels';
 import { ArchetypeId, getPickupTexture } from '../procgen/sprites';
-import { createProceduralMaterials, TextureSet } from '../procgen/textures';
+import { createLavaMaterial, createProceduralMaterials, TextureSet } from '../procgen/textures';
 import { ArenaTheme, pickTheme } from '../procgen/themes';
 import { DamageableTarget, ProjectileSystem } from '../weapons/projectiles';
 import { WeaponViewmodel } from '../weapons/viewmodel';
@@ -147,12 +148,20 @@ export class GameWorld {
   private sunLight: THREE.DirectionalLight;
   private theme: ArenaTheme = pickTheme('IRON-99', 1);
   private animatedPrisms: THREE.Mesh[] = [];
+  private animatedJumpRings: THREE.Object3D[] = [];
+  private animatedTeleRings: THREE.Object3D[] = [];
+  private extractionRing?: THREE.Object3D;
+  private arenaKitTemplates = new Map<string, THREE.Object3D>();
+  private kitPropsGroup = new THREE.Group();
+  private lavaMat = createLavaMaterial();
+  private playerLavaCooldown = 0;
+  private botLavaCooldowns = new Map<string, number>();
   private animTime = 0;
 
   constructor(container: HTMLElement, public settings: GameSettings) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
@@ -163,9 +172,9 @@ export class GameWorld {
     this.scene.add(this.camera);
     this.scene.add(this.levelGroup);
 
-    this.hemiLight = new THREE.HemisphereLight(this.theme.ambientSky, this.theme.ambientGround, 1.55);
+    this.hemiLight = new THREE.HemisphereLight(this.theme.ambientSky, this.theme.ambientGround, 1.85);
     this.scene.add(this.hemiLight);
-    this.sunLight = new THREE.DirectionalLight(this.theme.sunColor, 1.35);
+    this.sunLight = new THREE.DirectionalLight(this.theme.sunColor, 1.55);
     this.sunLight.position.set(25, 45, 20);
     this.scene.add(this.sunLight);
 
@@ -173,6 +182,7 @@ export class GameWorld {
     this.gore = new GoreSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene, this.gore);
     this.viewmodel = new WeaponViewmodel(this.camera);
+    this.loadArenaKit();
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -240,13 +250,172 @@ export class GameWorld {
   private disposeObjectTree(root: THREE.Object3D): void {
     root.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
+        if (obj.userData.isKitClone) return;
         obj.geometry?.dispose();
+        if (obj.userData.isSharedMaterial) return;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
           m?.dispose();
         }
       }
     });
+  }
+
+  private loadArenaKit(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      './models/arena_kit.glb?v=20261210_1',
+      (gltf) => {
+        const names = [
+          'arena_brutalist_arch',
+          'arena_tower_crown',
+          'arena_catwalk_gantry',
+          'arena_jump_pad',
+          'arena_teleporter_arch',
+          'arena_extraction_arch',
+          'arena_pipes_cluster',
+          'arena_powerup_pod',
+          'arena_wall_sconce',
+        ];
+        for (const n of names) {
+          const node = gltf.scene.getObjectByName(n);
+          if (node) {
+            this.arenaKitTemplates.set(n, node);
+          }
+        }
+        if (this.level) {
+          this.populateArenaKitProps();
+        }
+      },
+      undefined,
+      (err) => {
+        console.warn('Failed to load arena_kit.glb, using primitive props fallback:', err);
+      }
+    );
+  }
+
+  private cloneKitPiece(name: string): THREE.Object3D | null {
+    const tpl = this.arenaKitTemplates.get(name);
+    if (!tpl) return null;
+    const clone = tpl.clone();
+    clone.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.userData.isKitClone = true;
+      }
+    });
+    return clone;
+  }
+
+  private populateArenaKitProps(): void {
+    this.disposeObjectTree(this.kitPropsGroup);
+    while (this.kitPropsGroup.children.length > 0) {
+      this.kitPropsGroup.remove(this.kitPropsGroup.children[0]);
+    }
+    this.animatedJumpRings = [];
+    this.animatedTeleRings = [];
+    this.extractionRing = undefined;
+    this.extractionMesh = undefined;
+
+    let pointLightBudget = 8;
+
+    // 1. Lava Pit Warm Orange Uplights (Priority 1)
+    for (const pit of this.level.hazardPits) {
+      if (pointLightBudget > 0) {
+        const l = new THREE.PointLight(0xff6b1a, 4.5, 16);
+        l.position.set((pit.minX + pit.maxX) / 2, pit.lavaY + 1.8, (pit.minZ + pit.maxZ) / 2);
+        this.kitPropsGroup.add(l);
+        pointLightBudget--;
+      }
+    }
+
+    // 2. Jump Pads (Blender hydraulic pad or primitive fallback)
+    const jpRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(this.theme.accent).multiplyScalar(1.5),
+      toneMapped: false,
+    });
+    for (const jp of this.level.jumpPads) {
+      const kitPad = this.cloneKitPiece('arena_jump_pad');
+      if (kitPad) {
+        kitPad.position.copy(jp.position).add(new THREE.Vector3(0, -0.1, 0));
+        const s = jp.radius / 2.0;
+        kitPad.scale.setScalar(s);
+        const rings = kitPad.getObjectByName('JP_Rings');
+        if (rings) this.animatedJumpRings.push(rings);
+        this.kitPropsGroup.add(kitPad);
+      } else {
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(jp.radius, jp.radius, 0.2, 16), this.materials.jumpPad);
+        pad.position.copy(jp.position);
+        this.kitPropsGroup.add(pad);
+
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(jp.radius * 0.92, 0.08, 6, 20), jpRingMat);
+        halo.rotation.x = Math.PI / 2;
+        halo.position.copy(jp.position).add(new THREE.Vector3(0, 0.25, 0));
+        this.kitPropsGroup.add(halo);
+      }
+
+      if (pointLightBudget > 0) {
+        const light = new THREE.PointLight(this.theme.accent, 3.0, 9);
+        light.position.copy(jp.position).add(new THREE.Vector3(0, 1.1, 0));
+        this.kitPropsGroup.add(light);
+        pointLightBudget--;
+      }
+    }
+
+    // 3. Teleporters (Gothic Teleporter Arch or primitive fallback)
+    for (const tp of this.level.teleporters) {
+      const kitTp = this.cloneKitPiece('arena_teleporter_arch');
+      if (kitTp) {
+        kitTp.position.copy(tp.position);
+        kitTp.rotation.y = Math.PI / 2;
+        const tpRing = kitTp.getObjectByName('TP_Ring');
+        if (tpRing) this.animatedTeleRings.push(tpRing);
+        this.kitPropsGroup.add(kitTp);
+      } else {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(1.4, 0.18, 8, 16),
+          new THREE.MeshBasicMaterial({ color: tp.color })
+        );
+        ring.position.copy(tp.position).add(new THREE.Vector3(0, 1.5, 0));
+        this.kitPropsGroup.add(ring);
+      }
+    }
+
+    // 4. Gauntlet Extraction Portal
+    if (this.level.extractionPos) {
+      const kitEx = this.cloneKitPiece('arena_extraction_arch');
+      if (kitEx) {
+        kitEx.position.copy(this.level.extractionPos).add(new THREE.Vector3(0, -1.2, 0));
+        this.kitPropsGroup.add(kitEx);
+        this.extractionRing = kitEx.getObjectByName('EX_Ring') ?? undefined;
+      } else {
+        const portal = new THREE.Mesh(
+          new THREE.TorusGeometry(2.1, 0.25, 10, 20),
+          new THREE.MeshBasicMaterial({ color: 0x334155 })
+        );
+        portal.position.copy(this.level.extractionPos).add(new THREE.Vector3(0, 1.4, 0));
+        this.kitPropsGroup.add(portal);
+        this.extractionMesh = portal;
+      }
+    }
+
+    // 5. Modular Arena Props (Arches, Tower Crowns, Catwalk Gantries, Pipes, Powerup Pods, Wall Sconces)
+    for (const prop of this.level.props) {
+      const kitObj = this.cloneKitPiece(`arena_${prop.kind}`);
+      if (kitObj) {
+        kitObj.position.copy(prop.position);
+        kitObj.rotation.y = prop.rotationY;
+        if (prop.scale) {
+          kitObj.scale.copy(prop.scale);
+        }
+        this.kitPropsGroup.add(kitObj);
+      }
+      if (prop.kind === 'wall_sconce' && pointLightBudget > 0) {
+        const l = new THREE.PointLight(0xffbe55, 3.2, 12);
+        l.position.copy(prop.position).add(new THREE.Vector3(0, -0.2, 0));
+        this.kitPropsGroup.add(l);
+        pointLightBudget--;
+      }
+    }
   }
 
   public setForegroundActive(active: boolean): void {
@@ -278,6 +447,8 @@ export class GameWorld {
     this.blueFlagDroppedPos = null;
 
     this.animatedPrisms = [];
+    this.playerLavaCooldown = 0;
+    this.botLavaCooldowns.clear();
     this.theme = pickTheme(this.seed, this.stage);
     this.scene.background = new THREE.Color(this.theme.sky);
     this.scene.fog = new THREE.FogExp2(this.theme.fog, this.theme.fogDensity);
@@ -291,25 +462,20 @@ export class GameWorld {
     const aoGroup = buildBakedAOLevelGroup(this.level.blocks, this.materials, this.theme);
     this.levelGroup.add(aoGroup);
 
-    // Jump pads + glowing energy rings
-    const jpRingMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(this.theme.accent).multiplyScalar(1.5),
-      toneMapped: false,
-    });
-    for (const jp of this.level.jumpPads) {
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(jp.radius, jp.radius, 0.2, 16), this.materials.jumpPad);
-      pad.position.copy(jp.position);
-      this.levelGroup.add(pad);
-
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(jp.radius * 0.92, 0.08, 6, 20), jpRingMat);
-      halo.rotation.x = Math.PI / 2;
-      halo.position.copy(jp.position).add(new THREE.Vector3(0, 0.25, 0));
-      this.levelGroup.add(halo);
-
-      const light = new THREE.PointLight(this.theme.accent, 3.0, 9);
-      light.position.copy(jp.position).add(new THREE.Vector3(0, 1.0, 0));
-      this.levelGroup.add(light);
+    // Glowing Molten Lava Hazard Pits
+    for (const pit of this.level.hazardPits) {
+      const w = pit.maxX - pit.minX;
+      const d = pit.maxZ - pit.minZ;
+      const lavaMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), this.lavaMat);
+      lavaMesh.rotation.x = -Math.PI / 2;
+      lavaMesh.position.set((pit.minX + pit.maxX) / 2, pit.lavaY, (pit.minZ + pit.maxZ) / 2);
+      lavaMesh.userData.isSharedMaterial = true;
+      this.levelGroup.add(lavaMesh);
     }
+
+    // Modular Blender Arena Kit Props, Jump Pads, Teleporters, Extraction Portal, & Sconce Lights
+    this.levelGroup.add(this.kitPropsGroup);
+    this.populateArenaKitProps();
 
     // Floating accent prisms over powerups / key nodes
     const prismMat = new THREE.MeshBasicMaterial({
@@ -327,16 +493,6 @@ export class GameWorld {
       }
     }
 
-    // Teleporters
-    for (const tp of this.level.teleporters) {
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(1.4, 0.18, 8, 16),
-        new THREE.MeshBasicMaterial({ color: tp.color })
-      );
-      ring.position.copy(tp.position).add(new THREE.Vector3(0, 1.5, 0));
-      this.levelGroup.add(ring);
-    }
-
     // Pickups
     for (const pk of this.level.pickups) {
       const mat = new THREE.MeshBasicMaterial({
@@ -349,17 +505,6 @@ export class GameWorld {
       mesh.position.copy(pk.position);
       this.levelGroup.add(mesh);
       pk.mesh = mesh;
-    }
-
-    // Extraction Portal (Gauntlet)
-    if (this.level.extractionPos) {
-      const portal = new THREE.Mesh(
-        new THREE.TorusGeometry(2.1, 0.25, 10, 20),
-        new THREE.MeshBasicMaterial({ color: 0x334155 })
-      );
-      portal.position.copy(this.level.extractionPos).add(new THREE.Vector3(0, 1.4, 0));
-      this.levelGroup.add(portal);
-      this.extractionMesh = portal;
     }
 
     // CTF Flags
@@ -713,6 +858,31 @@ export class GameWorld {
         this.registerKill('void', 'player', 'VOID');
       }
 
+      // Molten Lava Hazard Pit check (Player)
+      if (this.playerLavaCooldown > 0) this.playerLavaCooldown -= dt;
+      if (this.player.alive && this.playerLavaCooldown <= 0) {
+        for (const pit of this.level.hazardPits) {
+          if (
+            this.player.pos.x >= pit.minX &&
+            this.player.pos.x <= pit.maxX &&
+            this.player.pos.z >= pit.minZ &&
+            this.player.pos.z <= pit.maxZ &&
+            this.player.pos.y <= pit.lavaY + 0.55
+          ) {
+            this.playerLavaCooldown = 0.45;
+            this.player.vel.y = Math.max(this.player.vel.y, 11.5);
+            this.gore.spawnSparks(this.player.pos, 0xff6b1a, 10, 9);
+            this.gore.spawnSmokePlume(this.player.pos, 0x3f2418, 3, 2.5);
+            soundEngine.playExplosion(false);
+            const died = this.player.takeDamage(22);
+            if (died) {
+              this.registerKill('lava', 'player', 'MAGMA PIT');
+            }
+            break;
+          }
+        }
+      }
+
       // Respawn player in DM/CTF
       if (!this.player.alive && this.player.respawnTimer <= 0) {
         if (this.mode === 'gauntlet') {
@@ -812,6 +982,33 @@ export class GameWorld {
         bot.updateAI(dt, this.level.blocks, this.level.jumpPads, this.level.waypoints, aiTargets, objPos, (origin, dir, shooter) => {
           this.projectiles.spawnProjectile('enemy_bolt', shooter.id, shooter.team, 'Plasma Bolt', origin, dir.multiplyScalar(28), 1.0, 1.0);
         });
+
+        // Molten Lava Hazard Pit check (Bots)
+        const bCd = Math.max(0, (this.botLavaCooldowns.get(bot.id) ?? 0) - dt);
+        this.botLavaCooldowns.set(bot.id, bCd);
+        if (bot.alive && bCd <= 0) {
+          for (const pit of this.level.hazardPits) {
+            if (
+              bot.pos.x >= pit.minX &&
+              bot.pos.x <= pit.maxX &&
+              bot.pos.z >= pit.minZ &&
+              bot.pos.z <= pit.maxZ &&
+              bot.pos.y <= pit.lavaY + 0.55
+            ) {
+              this.botLavaCooldowns.set(bot.id, 0.5);
+              bot.vel.y = Math.max(bot.vel.y, 11.5);
+              this.gore.spawnSparks(bot.pos, 0xff6b1a, 8, 8);
+              const died = bot.takeDamage(22);
+              if (died) {
+                soundEngine.playGib();
+                this.gore.spawnGibExplosion(bot.pos, 10);
+                this.registerKill('lava', bot.id, 'MAGMA PIT');
+              }
+              break;
+            }
+          }
+        }
+
         bot.updateSprite(this.camera.position, dt);
       }
 
@@ -862,9 +1059,15 @@ export class GameWorld {
 
       // Gauntlet Extraction check
       const aliveEnemies = this.bots.filter((b) => b.alive).length;
-      if (this.mode === 'gauntlet' && this.extractionMesh && this.level.extractionPos) {
-        this.extractionMesh.rotation.z += dt * (aliveEnemies === 0 ? 3.5 : 0.6);
-        (this.extractionMesh.material as THREE.MeshBasicMaterial).color.setHex(aliveEnemies === 0 ? 0x00ffcc : 0x334155);
+      if (this.mode === 'gauntlet' && this.level.extractionPos) {
+        if (this.extractionMesh) {
+          this.extractionMesh.rotation.z += dt * (aliveEnemies === 0 ? 3.5 : 0.6);
+          (this.extractionMesh.material as THREE.MeshBasicMaterial).color.setHex(aliveEnemies === 0 ? 0x00ffcc : 0x334155);
+        }
+        if (this.extractionRing) {
+          this.extractionRing.rotation.z += dt * (aliveEnemies === 0 ? 2.8 : 0.4);
+          this.extractionRing.scale.setScalar(aliveEnemies === 0 ? 1.06 + Math.sin(this.animTime * 6) * 0.05 : 0.92);
+        }
         if (aliveEnemies === 0 && this.player.pos.distanceTo(this.level.extractionPos) < 2.8) {
           this.stageCleared = true;
           this.input.exitPointerLock();
@@ -894,10 +1097,22 @@ export class GameWorld {
     }
 
     this.animTime += dt;
+    if (this.lavaMat.map) {
+      this.lavaMat.map.offset.x += dt * 0.04;
+      this.lavaMat.map.offset.y += dt * 0.03;
+    }
     for (let i = 0; i < this.animatedPrisms.length; i++) {
       const pr = this.animatedPrisms[i];
       pr.rotation.y = this.animTime * 1.4 + i;
       pr.rotation.x = Math.sin(this.animTime * 1.1 + i) * 0.35;
+    }
+    for (let i = 0; i < this.animatedJumpRings.length; i++) {
+      const jr = this.animatedJumpRings[i];
+      jr.position.y = Math.sin(this.animTime * 4.5 + i) * 0.16;
+      jr.rotation.y += dt * 1.8;
+    }
+    for (let i = 0; i < this.animatedTeleRings.length; i++) {
+      this.animatedTeleRings[i].rotation.z += dt * 2.2;
     }
 
     const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);

@@ -1,5 +1,19 @@
 import * as THREE from 'three';
-import { AABB, GameModeType, JumpPad, LevelData, PickupKind, PickupNode, SpawnPoint, Team, Teleporter, Waypoint } from '../engine/types';
+import {
+  AABB,
+  ArenaProp,
+  ArenaPropKind,
+  GameModeType,
+  HazardPit,
+  JumpPad,
+  LevelData,
+  PickupKind,
+  PickupNode,
+  SpawnPoint,
+  Team,
+  Teleporter,
+  Waypoint,
+} from '../engine/types';
 import { SeededRNG } from './rng';
 
 function addBox(
@@ -68,6 +82,25 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
   const pickups: PickupNode[] = [];
   const waypoints: Waypoint[] = [];
   const spawns: SpawnPoint[] = [];
+  const hazardPits: HazardPit[] = [];
+  const props: ArenaProp[] = [];
+
+  const addProp = (kind: ArenaPropKind, x: number, y: number, z: number, rotY = 0, sx = 1, sy = 1, sz = 1) => {
+    props.push({
+      kind,
+      position: new THREE.Vector3(x, y, z),
+      rotationY: rotY,
+      scale: sx !== 1 || sy !== 1 || sz !== 1 ? new THREE.Vector3(sx, sy, sz) : undefined,
+    });
+  };
+
+  const addLavaPit = (id: string, minX: number, maxX: number, minZ: number, maxZ: number, lavaY: number) => {
+    hazardPits.push({ id, minX, maxX, minZ, maxZ, lavaY });
+    // Solid pit bottom beneath the lava so players/bots never fall into the void
+    const w = maxX - minX;
+    const d = maxZ - minZ;
+    addBox(blocks, (minX + maxX) / 2, lavaY - 0.8, (minZ + maxZ) / 2, w + 1.0, 0.8, d + 1.0, 'steel');
+  };
 
   const addWp = (x: number, y: number, z: number, isJumpPad = false): number => {
     const id = waypoints.length;
@@ -83,6 +116,7 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
       respawnTime: kind === 'overcharge' || kind === 'velocity' ? 25 : 12,
       cooldown: 0,
     });
+    addProp('powerup_pod', x, y, z);
   };
 
   if (mode === 'ctf') {
@@ -113,6 +147,17 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
       addPickup(fx, -3, 0, side === -1 ? 'armor' : 'velocity');
     }
 
+    // Recessed Molten Lava Pits flanking the central bridge
+    addLavaPit('lava_ctf_l', -15.5, -7.0, -26, 26, -3.5);
+    addLavaPit('lava_ctf_r', 7.0, 15.5, -26, 26, -3.5);
+    // Brutalist arches framing central bridge ends & flank portals
+    addProp('brutalist_arch', 0, 0, -26, 0, 1.3, 1.0, 1.0);
+    addProp('brutalist_arch', 0, 0, 26, 0, 1.3, 1.0, 1.0);
+    addProp('pipes_cluster', -16.5, -2.5, 0, Math.PI / 2);
+    addProp('pipes_cluster', 16.5, -2.5, 0, -Math.PI / 2);
+    addProp('wall_sconce', -6.0, 2.6, -12, Math.PI / 2);
+    addProp('wall_sconce', 6.0, 2.6, 12, -Math.PI / 2);
+
     // Mirrored Red (-1) and Blue (+1) Base Towers
     for (const dir of [-1, 1]) {
       const team: Team = dir === -1 ? 'red' : 'blue';
@@ -130,6 +175,11 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
       addBox(blocks, 0, 0, bz + dir * 7, 16, 6, 10, mat);
       // Upper sniper deck
       addBox(blocks, 0, 6, bz + dir * 7, 14, 0.8, 8, 'trim');
+      addProp('tower_crown', 0, 4.2, bz + dir * 7, 0, 1.45, 0.95, 0.9);
+      addProp('brutalist_arch', -20, -3, bz - dir * 22, 0, 0.95, 0.9, 1.0);
+      addProp('brutalist_arch', 20, -3, bz - dir * 22, 0, 0.95, 0.9, 1.0);
+      addProp('wall_sconce', -16.5, 3.2, bz, Math.PI / 2);
+      addProp('wall_sconce', 16.5, 3.2, bz, -Math.PI / 2);
       // Corner pillars
       addBox(blocks, -6, 6.8, bz + dir * 10, 2, 5, 2, 'conduit');
       addBox(blocks, 6, 6.8, bz + dir * 10, 2, 5, 2, 'conduit');
@@ -178,6 +228,8 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
       pickups,
       waypoints,
       spawns,
+      hazardPits,
+      props,
       redFlagPos: new THREE.Vector3(0, 1.0, -42),
       blueFlagPos: new THREE.Vector3(0, 1.0, 42),
       bounds: { minX: -28, maxX: 28, minZ: -halfLen - 8, maxZ: halfLen + 8, killY: -12 },
@@ -187,8 +239,21 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
   if (mode === 'deathmatch') {
     // High-connectivity loopable Multi-Tier Deathmatch Arena
     const arenaR = 36;
-    // Main floor
-    addBox(blocks, 0, -1, 0, arenaR * 2, 1, arenaR * 2, 'floor');
+    // Split main floor around 2 recessed molten lava hazard pits ([-14,-7] & [7,14], z in [-12,12])
+    addBox(blocks, 0, -1, -24, 72, 1, 24, 'floor');
+    addBox(blocks, 0, -1, 24, 72, 1, 24, 'floor');
+    addBox(blocks, -25, -1, 0, 22, 1, 24, 'floor');
+    addBox(blocks, 25, -1, 0, 22, 1, 24, 'floor');
+    addBox(blocks, 0, -1, 0, 14, 1, 24, 'floor');
+
+    addLavaPit('lava_dm_l', -14, -7, -12, 12, -1.6);
+    addLavaPit('lava_dm_r', 7, 14, -12, 12, -1.6);
+    // Walkable iron-grate bridges over both lava pits
+    addBox(blocks, -10.5, -0.8, -8, 7.6, 0.8, 3.2, 'grate');
+    addBox(blocks, -10.5, -0.8, 8, 7.6, 0.8, 3.2, 'grate');
+    addBox(blocks, 10.5, -0.8, -8, 7.6, 0.8, 3.2, 'grate');
+    addBox(blocks, 10.5, -0.8, 8, 7.6, 0.8, 3.2, 'grate');
+
     // Outer brutalist walls
     addBox(blocks, 0, 0, -arenaR, arenaR * 2 + 2, 14, 2, 'steel');
     addBox(blocks, 0, 0, arenaR, arenaR * 2 + 2, 14, 2, 'steel');
@@ -200,6 +265,16 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
     addBox(blocks, 0, 5.5, 0, 14, 0.8, 14, 'grate');
     // Upper tower crown
     addBox(blocks, 0, 6.3, 0, 6, 4.5, 6, 'conduit');
+    addProp('tower_crown', 0, 10.8, 0, 0, 0.72, 0.8, 0.72);
+    addProp('brutalist_arch', 0, 0, -15, 0, 1.0, 1.0, 1.0);
+    addProp('brutalist_arch', 0, 0, 15, 0, 1.0, 1.0, 1.0);
+    addProp('pipes_cluster', -34.5, 1.0, -10, Math.PI / 2);
+    addProp('pipes_cluster', 34.5, 1.0, 10, -Math.PI / 2);
+    addProp('wall_sconce', 0, 3.5, -34.6, 0);
+    addProp('wall_sconce', 0, 3.5, 34.6, Math.PI);
+    addProp('wall_sconce', -34.6, 3.5, 0, Math.PI / 2);
+    addProp('wall_sconce', 34.6, 3.5, 0, -Math.PI / 2);
+
     addPickup(0, 6.3, 4.5, 'overcharge');
     const centerTopWp = addWp(0, 6.8, 4.5);
 
@@ -214,9 +289,11 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
       const [cx, cz] = corners[i];
       addBox(blocks, cx, 0, cz, 12, 4.5, 12, 'steel');
       addBox(blocks, cx, 4.5, cz, 13, 0.6, 13, 'hazard');
+      addProp('tower_crown', cx, 2.7, cz, 0, 1.25, 0.85, 1.25);
 
       // Catwalk connecting corner to center tower
       addBox(blocks, cx * 0.5, 4.5, cz * 0.5, 5, 0.6, 16, 'grate');
+      addProp('catwalk_gantry', cx * 0.5, 5.1, cz * 0.5, 0, 1.65, 1.0, 1.95);
 
       // Jump pad near each corner launching to corner top
       const jx = cx * 0.65;
@@ -284,6 +361,8 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
       pickups,
       waypoints,
       spawns,
+      hazardPits,
+      props,
       bounds: { minX: -arenaR, maxX: arenaR, minZ: -arenaR, maxZ: arenaR, killY: -10 },
     };
   }
@@ -297,9 +376,27 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
   for (let h = 0; h < numHubs; h++) {
     const hubW = rng.int(22, 28);
     const hubD = rng.int(22, 28);
+    const platSide = h % 2 === 0 ? -1 : 1;
+    const lavaSide = -platSide;
 
-    // Hub floor & perimeter walls with corridor openings
-    addBox(blocks, curX, curY - 1, curZ, hubW, 1, hubD, 'floor');
+    // Split hub floor cleanly so a recessed molten lava pit sits on the lavaSide wing
+    const sideW = hubW / 2 - 4.5;
+    // Main corridor/tower spine + tower wing
+    addBox(blocks, curX + platSide * (hubW / 4 - 2.25), curY - 1, curZ, hubW / 2 + 4.5, 1, hubD, 'floor');
+    // Side wing south & north of lava pit
+    const pitZ0 = curZ - 4.5;
+    const pitZ1 = curZ + 1.5;
+    const southD = curZ + hubD / 2 - pitZ1;
+    const northD = pitZ0 - (curZ - hubD / 2);
+    const wingCX = curX + lavaSide * (4.5 + sideW / 2);
+    addBox(blocks, wingCX, curY - 1, pitZ1 + southD / 2, sideW, 1, southD, 'floor');
+    addBox(blocks, wingCX, curY - 1, curZ - hubD / 2 + northD / 2, sideW, 1, northD, 'floor');
+    // Recessed lava pit + walkable iron-grate bridge across it
+    const pMinX = lavaSide > 0 ? curX + 4.5 : curX - hubW / 2 + 0.8;
+    const pMaxX = lavaSide > 0 ? curX + hubW / 2 - 0.8 : curX - 4.5;
+    addLavaPit(`lava_g_${h}`, pMinX, pMaxX, pitZ0, pitZ1, curY - 1.5);
+    addBox(blocks, wingCX, curY - 0.8, (pitZ0 + pitZ1) / 2, sideW + 0.5, 0.8, 2.4, 'grate');
+
     addBox(blocks, curX - hubW / 2, curY, curZ, 1.5, 11, hubD, 'steel');
     addBox(blocks, curX + hubW / 2, curY, curZ, 1.5, 11, hubD, 'steel');
 
@@ -310,11 +407,15 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
     }
 
     // Vertical tower / elevated platform inside each hub
-    const platSide = h % 2 === 0 ? -1 : 1;
     const platX = curX + platSide * (hubW * 0.24);
     const platH = 4.2;
     addBox(blocks, platX, curY, curZ, 8, platH, 10, 'trim');
     addBox(blocks, platX, curY + platH, curZ, 9, 0.5, 11, 'grate');
+    addProp('tower_crown', platX, curY + platH - 2.1, curZ, 0, 0.88, 0.82, 1.08);
+    addProp('catwalk_gantry', curX, curY + 7.6, curZ, Math.PI / 2, 0.85, 0.85, 1.2);
+    addProp('pipes_cluster', curX - hubW / 2 + 0.9, curY + 1.5, curZ, Math.PI / 2);
+    addProp('wall_sconce', curX - hubW / 2 + 0.8, curY + 3.6, curZ + 5, Math.PI / 2);
+    addProp('wall_sconce', curX + hubW / 2 - 0.8, curY + 3.6, curZ - 5, -Math.PI / 2);
 
     // Jump pad to reach the tower platform
     const jpX = curX - platSide * (hubW * 0.22);
@@ -349,6 +450,9 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
       const wingW = (hubW - corrW) / 2;
       addBox(blocks, curX - corrW / 2 - wingW / 2, curY, curZ - hubD / 2, wingW, 11, 1.5, 'steel');
       addBox(blocks, curX + corrW / 2 + wingW / 2, curY, curZ - hubD / 2, wingW, 11, 1.5, 'steel');
+      addProp('brutalist_arch', curX, curY, curZ - hubD / 2, 0, 1.0, 1.0, 1.0);
+      addProp('brutalist_arch', curX, curY, curZ - hubD / 2 - corrLen, 0, 1.0, 1.0, 1.0);
+      addProp('wall_sconce', curX - corrW / 2 + 0.2, curY + 3.4, nextZ, Math.PI / 2);
 
       addWp(curX, curY + 0.5, nextZ);
       addPickup(curX, curY, nextZ, 'ammo');
@@ -373,6 +477,8 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
     pickups,
     waypoints,
     spawns,
+    hazardPits,
+    props,
     extractionPos,
     bounds: { minX: -40, maxX: 40, minZ: curZ - 30, maxZ: 30, killY: -12 },
   };

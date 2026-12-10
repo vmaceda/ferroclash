@@ -63,6 +63,30 @@ export interface SpawnPoint {
   team: Team;
 }
 
+export interface HazardPit {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  lavaY: number;
+}
+
+export type ArenaPropKind =
+  | 'brutalist_arch'
+  | 'tower_crown'
+  | 'catwalk_gantry'
+  | 'pipes_cluster'
+  | 'wall_sconce'
+  | 'powerup_pod';
+
+export interface ArenaProp {
+  kind: ArenaPropKind;
+  position: THREE.Vector3;
+  rotationY: number;
+  scale?: THREE.Vector3;
+}
+
 export interface LevelData {
   seed: string;
   mode: GameModeType;
@@ -73,6 +97,8 @@ export interface LevelData {
   pickups: PickupNode[];
   waypoints: Waypoint[];
   spawns: SpawnPoint[];
+  hazardPits: HazardPit[];
+  props: ArenaProp[];
   redFlagPos?: THREE.Vector3;
   blueFlagPos?: THREE.Vector3;
   extractionPos?: THREE.Vector3;
