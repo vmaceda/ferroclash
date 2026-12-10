@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { raycastBlocks, sphereVsBlocks } from '../engine/physics';
 import { soundEngine } from '../engine/audio';
 import { AABB, Team } from '../engine/types';
@@ -22,7 +23,9 @@ export interface Projectile {
   ownerId: string;
   ownerTeam: Team;
   weaponLabel: string;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
+  color: number;
+  isTemplateClone: boolean;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   radius: number;
@@ -58,6 +61,13 @@ interface ExplosionFlash {
   maxLife: number;
 }
 
+interface ShockwaveRing {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  maxScale: number;
+}
+
 export interface DamageableTarget {
   id: string;
   team: Team;
@@ -76,9 +86,37 @@ export class ProjectileSystem {
   private beams: BeamTrail[] = [];
   private pools: AcidPool[] = [];
   private flashes: ExplosionFlash[] = [];
+  private rings: ShockwaveRing[] = [];
+  private templates = new Map<ProjectileKind, THREE.Object3D>();
   private nextId = 1;
 
-  constructor(private scene: THREE.Scene, private gore: GoreSystem) {}
+  constructor(private scene: THREE.Scene, private gore: GoreSystem) {
+    this.loadProjectileModels();
+  }
+
+  private loadProjectileModels(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      './models/projectiles.glb?v=20261210_1',
+      (gltf) => {
+        const kinds: ProjectileKind[] = [
+          'rocket', 'shard', 'canister', 'prism_orb',
+          'cleaver', 'cleaver_exp', 'sludge', 'sludge_mega',
+          'singularity', 'enemy_bolt',
+        ];
+        for (const k of kinds) {
+          const node = gltf.scene.getObjectByName(`proj_${k}`);
+          if (node) {
+            this.templates.set(k, node);
+          }
+        }
+      },
+      undefined,
+      (err) => {
+        console.warn('Failed to load projectiles.glb, using primitive fallback:', err);
+      }
+    );
+  }
 
   spawnProjectile(
     kind: ProjectileKind,
@@ -171,16 +209,28 @@ export class ProjectileSystem {
         break;
     }
 
-    const geo =
-      kind === 'cleaver' || kind === 'cleaver_exp'
-        ? new THREE.CylinderGeometry(size, size, 0.06, 10)
-        : new THREE.SphereGeometry(size, 8, 8);
-    const mat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(color).multiplyScalar(1.6),
-      toneMapped: false,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
+    const template = this.templates.get(kind);
+    let mesh: THREE.Object3D;
+    let isTemplateClone = false;
+    if (template) {
+      mesh = template.clone();
+      mesh.scale.setScalar(kind === 'singularity' ? 1.25 : 1.0);
+      isTemplateClone = true;
+    } else {
+      const geo =
+        kind === 'cleaver' || kind === 'cleaver_exp'
+          ? new THREE.CylinderGeometry(size, size, 0.06, 10)
+          : new THREE.SphereGeometry(size, 8, 8);
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(color).multiplyScalar(1.6),
+        toneMapped: false,
+      });
+      mesh = new THREE.Mesh(geo, mat);
+    }
     mesh.position.copy(pos);
+    if (vel.lengthSq() > 0.01 && kind !== 'cleaver' && kind !== 'prism_orb' && kind !== 'singularity') {
+      mesh.lookAt(pos.clone().add(vel));
+    }
     this.scene.add(mesh);
 
     const p: Projectile = {
@@ -190,6 +240,8 @@ export class ProjectileSystem {
       ownerTeam,
       weaponLabel,
       mesh,
+      color,
+      isTemplateClone,
       pos: pos.clone(),
       vel: vel.clone(),
       radius: size,
@@ -257,8 +309,16 @@ export class ProjectileSystem {
     }
 
     this.spawnBeam(origin, endPoint, color, pierce ? 0.1 : 0.06);
+    // Void-Piercer Railgun: electromagnetic energy rings along the rail beam
+    if (pierce && hitDist > 4) {
+      for (const frac of [0.22, 0.5, 0.78]) {
+        const ringPos = origin.clone().addScaledVector(dir, hitDist * frac);
+        this.spawnShockwaveRing(ringPos, 0xa855f7, 1.35, dir, 0.28);
+      }
+    }
     if (wallHit) {
-      this.gore.spawnSparks(wallHit.point, color, 8, 6);
+      this.gore.spawnSparks(wallHit.point, color, pierce ? 14 : 10, pierce ? 9 : 6);
+      this.spawnShockwaveRing(wallHit.point.clone().addScaledVector(wallHit.normal, 0.05), color, pierce ? 1.8 : 1.1, wallHit.normal, 0.22);
     }
 
     let hitEnemy = false;
@@ -293,6 +353,33 @@ export class ProjectileSystem {
     return { hitEnemy, killedEnemy };
   }
 
+  spawnShockwaveRing(
+    pos: THREE.Vector3,
+    color: number,
+    maxScale = 4.5,
+    normal?: THREE.Vector3,
+    duration = 0.34
+  ): void {
+    const geo = new THREE.RingGeometry(0.32, 0.52, 24);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(color).multiplyScalar(1.5),
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    if (normal && normal.lengthSq() > 0.01) {
+      mesh.lookAt(pos.clone().add(normal));
+    } else {
+      mesh.rotation.x = -Math.PI / 2;
+    }
+    this.scene.add(mesh);
+    this.rings.push({ mesh, life: duration, maxLife: duration, maxScale });
+  }
+
   detonateExplosion(
     pos: THREE.Vector3,
     radius: number,
@@ -303,19 +390,43 @@ export class ProjectileSystem {
     color: number,
     targets: DamageableTarget[]
   ): void {
-    const light = new THREE.PointLight(color, 7, radius * 2.5);
+    const light = new THREE.PointLight(color, 8, radius * 2.6);
     light.position.copy(pos);
     this.scene.add(light);
 
     const sphere = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 0.35, 10, 10),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75 })
+      new THREE.SphereGeometry(radius * 0.35, 12, 12),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.4), transparent: true, opacity: 0.8, toneMapped: false })
     );
     sphere.position.copy(pos);
     this.scene.add(sphere);
-    this.flashes.push({ light, sphere, life: 0.28, maxLife: 0.28 });
+    this.flashes.push({ light, sphere, life: 0.3, maxLife: 0.3 });
 
-    this.gore.spawnSparks(pos, color, 14, 12);
+    // Impact profile VFX per weapon archetype
+    const isResonance = weaponLabel.includes('RESONANCE');
+    const isSingularity = weaponLabel.includes('Singularity');
+    const isSludge = weaponLabel.includes('Sludge');
+    const isHeavyExplosive = weaponLabel.includes('Hydra') || weaponLabel.includes('Canister') || weaponLabel.includes('Cleaver');
+
+    if (isResonance) {
+      this.spawnShockwaveRing(pos, 0x00e5ff, radius * 1.4, undefined, 0.42);
+      this.spawnShockwaveRing(pos, 0xa855f7, radius * 1.1, new THREE.Vector3(0.4, 0.7, 0.4).normalize(), 0.36);
+      this.gore.spawnSparks(pos, 0x00e5ff, 18, 15);
+      this.gore.spawnSparks(pos, 0xa855f7, 12, 12);
+    } else if (isSingularity) {
+      this.spawnShockwaveRing(pos, 0xec4899, radius * 1.35, undefined, 0.46);
+      this.spawnShockwaveRing(pos, 0xa855f7, radius * 0.95, new THREE.Vector3(0.3, 0.9, 0.2).normalize(), 0.38);
+      this.gore.spawnSparks(pos, 0xc084fc, 22, 14);
+    } else if (isSludge) {
+      this.spawnShockwaveRing(pos, 0x4ade80, radius * 0.9, undefined, 0.3);
+      this.gore.spawnSparks(pos, 0x4ade80, 14, 10);
+    } else {
+      this.spawnShockwaveRing(pos, color, radius * 1.05, undefined, 0.32);
+      this.gore.spawnSparks(pos, color, isHeavyExplosive ? 18 : 14, isHeavyExplosive ? 14 : 12);
+      if (isHeavyExplosive) {
+        this.gore.spawnSparks(pos, 0xfbbf24, 8, 10);
+      }
+    }
 
     for (const t of targets) {
       if (!t.alive) continue;
@@ -358,8 +469,10 @@ export class ProjectileSystem {
   private removeProjectile(idx: number): void {
     const p = this.projectiles[idx];
     this.scene.remove(p.mesh);
-    p.mesh.geometry.dispose();
-    (p.mesh.material as THREE.Material).dispose();
+    if (!p.isTemplateClone && p.mesh instanceof THREE.Mesh) {
+      p.mesh.geometry.dispose();
+      (p.mesh.material as THREE.Material).dispose();
+    }
     this.projectiles.splice(idx, 1);
   }
 
@@ -395,11 +508,17 @@ export class ProjectileSystem {
 
       if (p.kind === 'cleaver' || p.kind === 'cleaver_exp') {
         p.mesh.rotation.y += dt * 24;
+      } else if (p.kind === 'prism_orb') {
+        p.mesh.rotation.y += dt * 5;
+        p.mesh.rotation.x += dt * 3;
       }
 
       p.vel.y -= p.gravity * dt;
       p.pos.addScaledVector(p.vel, dt);
       p.mesh.position.copy(p.pos);
+      if (p.gravity > 0 && p.vel.lengthSq() > 0.1 && p.kind !== 'sludge' && p.kind !== 'sludge_mega') {
+        p.mesh.lookAt(p.pos.clone().add(p.vel));
+      }
 
       // Check target direct hit
       let hitTarget = false;
@@ -419,7 +538,7 @@ export class ProjectileSystem {
               p.ownerId,
               p.ownerTeam,
               p.weaponLabel,
-              (p.mesh.material as THREE.MeshBasicMaterial).color.getHex(),
+              p.color,
               targets
             );
           } else {
@@ -443,9 +562,12 @@ export class ProjectileSystem {
           p.pos.addScaledVector(col.normal, col.penetration + 0.02);
           p.vel.reflect(col.normal);
           if (p.kind === 'shard') p.vel.multiplyScalar(0.85);
+          if (p.kind !== 'cleaver') {
+            p.mesh.lookAt(p.pos.clone().add(p.vel));
+          }
           p.bouncesLeft--;
           soundEngine.playRicochet();
-          this.gore.spawnSparks(p.pos, 0xfbbf24, 4, 6);
+          this.gore.spawnSparks(p.pos, p.kind === 'cleaver' ? 0xf97316 : 0xfbbf24, 7, 8);
         } else {
           if (p.kind === 'canister') {
             soundEngine.playExplosion(false);
@@ -471,11 +593,11 @@ export class ProjectileSystem {
               p.ownerId,
               p.ownerTeam,
               p.weaponLabel,
-              (p.mesh.material as THREE.MeshBasicMaterial).color.getHex(),
+              p.color,
               targets
             );
           } else {
-            this.gore.spawnSparks(p.pos, 0xfbbf24, 5, 5);
+            this.gore.spawnSparks(p.pos, p.color, 7, 6);
           }
           this.removeProjectile(i);
         }
@@ -537,13 +659,31 @@ export class ProjectileSystem {
         (f.sphere.material as THREE.MeshBasicMaterial).opacity = t * 0.7;
       }
     }
+
+    // Update expanding shockwave rings
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.life -= dt;
+      if (r.life <= 0) {
+        this.scene.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        (r.mesh.material as THREE.Material).dispose();
+        this.rings.splice(i, 1);
+      } else {
+        const prog = 1 - r.life / r.maxLife;
+        r.mesh.scale.setScalar(0.5 + prog * r.maxScale);
+        (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - prog) * 0.85;
+      }
+    }
   }
 
   clear(): void {
     for (const p of this.projectiles) {
       this.scene.remove(p.mesh);
-      p.mesh.geometry.dispose();
-      (p.mesh.material as THREE.Material).dispose();
+      if (!p.isTemplateClone && p.mesh instanceof THREE.Mesh) {
+        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
+      }
     }
     for (const b of this.beams) {
       this.scene.remove(b.line);
@@ -561,9 +701,15 @@ export class ProjectileSystem {
       f.sphere.geometry.dispose();
       (f.sphere.material as THREE.Material).dispose();
     }
+    for (const r of this.rings) {
+      this.scene.remove(r.mesh);
+      r.mesh.geometry.dispose();
+      (r.mesh.material as THREE.Material).dispose();
+    }
     this.projectiles = [];
     this.beams = [];
     this.pools = [];
     this.flashes = [];
+    this.rings = [];
   }
 }

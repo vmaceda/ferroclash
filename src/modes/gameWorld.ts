@@ -677,6 +677,7 @@ export class GameWorld {
         this.projectiles.spawnProjectile('sludge_mega', 'player', p.team, 'Mega Sludge', spawnPos, aimDir.clone().multiplyScalar(22).add(new THREE.Vector3(0, 4, 0)), dmgMult, p.augments.splashRadiusMult);
       } else if (wId === 'singularity') {
         // Gravity Repulsor Pulse: launch all enemies in front skyward!
+        this.projectiles.spawnShockwaveRing(eye.clone().addScaledVector(aimDir, 1.5), 0xec4899, 10, aimDir, 0.38);
         for (const t of targets) {
           if (!t.alive || t.id === 'player') continue;
           const dist = t.center.distanceTo(eye);
