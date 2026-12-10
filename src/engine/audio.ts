@@ -1,5 +1,12 @@
 import { WeaponId } from './types';
 
+const STAGE_TRACKS = [
+  './audio/stage_1.mp3?v=20261210_1',
+  './audio/stage_2.mp3?v=20261210_1',
+  './audio/stage_3.mp3?v=20261210_1',
+  './audio/stage_4.mp3?v=20261210_1',
+];
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -10,6 +17,10 @@ class SoundEngine {
   private menuAudio: HTMLAudioElement | null = null;
   private menuMusicWanted = false;
   private menuUnlockBound = false;
+  private stageAudio: HTMLAudioElement | null = null;
+  private stageMusicWanted = false;
+  private stageUnlockBound = false;
+  private lastStageTrackIdx = -1;
 
   init(): void {
     if (!this.ctx) {
@@ -27,6 +38,9 @@ class SoundEngine {
     this.musicVol = Math.max(0, Math.min(1, music));
     if (this.menuAudio) {
       this.menuAudio.volume = this.musicVol;
+    }
+    if (this.stageAudio) {
+      this.stageAudio.volume = this.musicVol;
     }
   }
 
@@ -285,8 +299,96 @@ class SoundEngine {
     }
   }
 
-  startMusic(): void {
+  private pickNextStageTrackIdx(): number {
+    if (STAGE_TRACKS.length <= 1) {
+      this.lastStageTrackIdx = 0;
+      return 0;
+    }
+    const candidates: number[] = [];
+    for (let i = 0; i < STAGE_TRACKS.length; i++) {
+      if (i !== this.lastStageTrackIdx) candidates.push(i);
+    }
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    this.lastStageTrackIdx = chosen;
+    return chosen;
+  }
+
+  private bindStageUnlock(): void {
+    if (this.stageUnlockBound) return;
+    this.stageUnlockBound = true;
+    const tryUnlock = () => {
+      this.stageUnlockBound = false;
+      window.removeEventListener('pointerdown', tryUnlock);
+      window.removeEventListener('keydown', tryUnlock);
+      window.removeEventListener('touchstart', tryUnlock);
+      if (this.stageMusicWanted && this.stageAudio && this.stageAudio.paused) {
+        this.stageAudio.play().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', tryUnlock, { passive: true });
+    window.addEventListener('keydown', tryUnlock, { passive: true });
+    window.addEventListener('touchstart', tryUnlock, { passive: true });
+  }
+
+  startMusic(forceNewTrack = false): void {
     this.stopMenuMusic();
+    this.init();
+    this.stageMusicWanted = true;
+
+    if (!forceNewTrack && this.stageAudio) {
+      this.stageAudio.volume = this.musicVol;
+      if (this.stageAudio.paused) {
+        this.stageAudio.play().catch((err) => {
+          if (err && err.name === 'NotAllowedError') {
+            this.bindStageUnlock();
+          } else {
+            this.startSynthFallback();
+          }
+        });
+      }
+      return;
+    }
+
+    this.stopSynthFallback();
+    const idx = this.pickNextStageTrackIdx();
+    if (!this.stageAudio) {
+      const audio = new Audio();
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.addEventListener('error', () => {
+        if (this.stageMusicWanted) {
+          this.startSynthFallback();
+        }
+      });
+      this.stageAudio = audio;
+    }
+
+    this.stageAudio.pause();
+    this.stageAudio.src = STAGE_TRACKS[idx];
+    this.stageAudio.currentTime = 0;
+    this.stageAudio.volume = this.musicVol;
+    this.stageAudio.play().catch((err) => {
+      if (err && err.name === 'NotAllowedError') {
+        this.bindStageUnlock();
+      } else {
+        this.startSynthFallback();
+      }
+    });
+  }
+
+  pauseMusic(): void {
+    this.stageMusicWanted = false;
+    if (this.stageAudio && !this.stageAudio.paused) {
+      this.stageAudio.pause();
+    }
+    this.stopSynthFallback();
+  }
+
+  resumeMusic(): void {
+    this.startMusic(false);
+  }
+
+  private startSynthFallback(): void {
     this.init();
     if (this.musicTimer !== null) return;
     const bassNotes = [55, 55, 65.4, 55, 73.4, 55, 82.4, 65.4];
@@ -347,11 +449,20 @@ class SoundEngine {
     }, 175);
   }
 
-  stopMusic(): void {
+  private stopSynthFallback(): void {
     if (this.musicTimer !== null) {
       clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
+  }
+
+  stopMusic(): void {
+    this.stageMusicWanted = false;
+    if (this.stageAudio) {
+      this.stageAudio.pause();
+      this.stageAudio.currentTime = 0;
+    }
+    this.stopSynthFallback();
   }
 }
 

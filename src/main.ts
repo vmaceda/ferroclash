@@ -302,7 +302,7 @@ pauseOverlay.querySelector('#btn-resume')!.addEventListener('click', () => {
   soundEngine.playUiClick();
   world.paused = false;
   pauseOverlay.classList.add('hidden');
-  soundEngine.startMusic();
+  soundEngine.resumeMusic();
   world.input.requestPointerLock();
 });
 
@@ -386,10 +386,15 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     world.setForegroundActive(false);
     soundEngine.pauseMenuMusic();
+    soundEngine.pauseMusic();
     if (inGame) world.input.exitPointerLock();
   } else {
     world.setForegroundActive(true);
-    if (!inGame) soundEngine.startMenuMusic(false);
+    if (!inGame) {
+      soundEngine.startMenuMusic(false);
+    } else if (!world.paused && !world.matchOver && !world.stageCleared) {
+      soundEngine.resumeMusic();
+    }
     lastTime = performance.now();
   }
 });
@@ -400,6 +405,7 @@ soundEngine.startMenuMusic(true);
 
 // Main Loop
 let lastTime = performance.now();
+let stageMusicPausedByOverlay = false;
 function loop(now: number) {
   requestAnimationFrame(loop);
   if (document.hidden) return;
@@ -407,12 +413,22 @@ function loop(now: number) {
   lastTime = now;
 
   if (!inGame) {
+    stageMusicPausedByOverlay = false;
     world.updateMenuShowcase(dt);
     return;
   }
 
   const state = world.update(dt);
   hud.update(state);
+
+  const shouldPauseStageMusic = world.paused || world.matchOver || world.stageCleared;
+  if (shouldPauseStageMusic && !stageMusicPausedByOverlay) {
+    stageMusicPausedByOverlay = true;
+    soundEngine.pauseMusic();
+  } else if (!shouldPauseStageMusic && stageMusicPausedByOverlay) {
+    stageMusicPausedByOverlay = false;
+    soundEngine.resumeMusic();
+  }
 
   pauseOverlay.classList.toggle('hidden', !world.paused || world.matchOver || world.stageCleared);
 

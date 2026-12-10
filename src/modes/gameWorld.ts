@@ -263,7 +263,7 @@ export class GameWorld {
     this.camera.up.set(0, 1, 0);
     this.camera.rotation.set(0, 0, 0);
     this.loadLevel();
-    soundEngine.startMusic();
+    soundEngine.startMusic(true);
   }
 
   public initMenuShowcase(mode: GameModeType, seed: string): void {
