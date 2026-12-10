@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WeaponId } from '../engine/types';
 import { WEAPONS } from './weapons';
 import { getWeaponSpriteTexture } from './weaponSprites';
@@ -7,6 +8,9 @@ export class WeaponViewmodel {
   public group = new THREE.Group();
   private spriteMesh: THREE.Mesh;
   private spriteMat: THREE.MeshBasicMaterial;
+  private modelGroup = new THREE.Group();
+  private weaponModels = new Map<WeaponId, THREE.Object3D>();
+  private currentWeapon: WeaponId = 'hydra';
   private flashMesh: THREE.Mesh;
   private flashMat: THREE.MeshBasicMaterial;
   private muzzleLight: THREE.PointLight;
@@ -30,6 +34,10 @@ export class WeaponViewmodel {
     this.spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.68), this.spriteMat);
     this.spriteMesh.renderOrder = 999;
     this.group.add(this.spriteMesh);
+
+    this.modelGroup.visible = false;
+    this.group.add(this.modelGroup);
+    this.loadWeaponsModel();
 
     // Muzzle flash star sprite
     const fc = document.createElement('canvas');
@@ -66,17 +74,73 @@ export class WeaponViewmodel {
     this.muzzleLight.position.set(0, 0.1, -0.7);
     this.group.add(this.muzzleLight);
 
+    const viewmodelFillLight = new THREE.PointLight(0xe2e8f0, 1.35, 3.0);
+    viewmodelFillLight.position.set(-0.25, 0.35, 0.35);
+    this.group.add(viewmodelFillLight);
+
     this.group.position.set(0.14, -0.22, -0.58);
     camera.add(this.group);
   }
 
+  private loadWeaponsModel(): void {
+    const loader = new GLTFLoader();
+    loader.load(
+      './models/weapons.glb',
+      (gltf) => {
+        const root = gltf.scene;
+        const ids: WeaponId[] = ['hydra', 'shredder', 'prism', 'cleaver', 'sludge', 'railgun', 'singularity'];
+        for (const id of ids) {
+          const node = root.getObjectByName(`weapon_${id}`);
+          if (node) {
+            node.position.set(0.11, 0.03, 0.05);
+            node.rotation.set(0.02, 0.1, 0);
+            node.scale.setScalar(0.84);
+            node.visible = false;
+            node.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                child.frustumCulled = false;
+              }
+            });
+            this.modelGroup.add(node);
+            this.weaponModels.set(id, node);
+          }
+        }
+        this.syncWeaponVisual();
+      },
+      undefined,
+      (err) => {
+        console.warn('Failed to load weapons.glb, using sprite fallback:', err);
+      }
+    );
+  }
+
+  private syncWeaponVisual(): void {
+    const activeModel = this.weaponModels.get(this.currentWeapon);
+    const use3D = Boolean(activeModel);
+    this.modelGroup.visible = use3D;
+    this.spriteMesh.visible = !use3D;
+
+    for (const [id, node] of this.weaponModels.entries()) {
+      node.visible = id === this.currentWeapon;
+    }
+
+    if (use3D) {
+      const muzzleZ = this.currentWeapon === 'railgun' ? -0.54 : -0.45;
+      this.flashMesh.position.set(0.01, 0.02, muzzleZ);
+    } else {
+      this.flashMesh.position.set(-0.02, 0.14, -0.02);
+    }
+  }
+
   setWeapon(id: WeaponId): void {
+    this.currentWeapon = id;
     this.spriteMat.map = getWeaponSpriteTexture(id);
     this.spriteMat.needsUpdate = true;
     this.muzzleLight.color.setHex(WEAPONS[id].color);
     this.flashMat.color.setHex(WEAPONS[id].color);
     this.raise = 1.0;
     this.recoil = 0.08;
+    this.syncWeaponVisual();
   }
 
   triggerFire(heavy = false): void {

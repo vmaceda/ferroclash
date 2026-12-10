@@ -22,6 +22,8 @@ export class GoreSystem {
   private decalGeo = new THREE.PlaneGeometry(1.25, 1.25);
 
   private gibMats: THREE.MeshBasicMaterial[];
+  private sparkMats = new Map<number, THREE.MeshBasicMaterial>();
+  private readonly maxParticles = 160;
   private decalMat = new THREE.MeshBasicMaterial({
     color: 0x6b0f0f,
     transparent: true,
@@ -42,6 +44,14 @@ export class GoreSystem {
     );
   }
 
+  private pushParticle(p: Particle): void {
+    if (this.particles.length >= this.maxParticles) {
+      const oldest = this.particles.shift()!;
+      this.scene.remove(oldest.mesh);
+    }
+    this.particles.push(p);
+  }
+
   spawnGibExplosion(pos: THREE.Vector3, count = 14): void {
     for (let i = 0; i < count; i++) {
       const mat = this.gibMats[i % this.gibMats.length];
@@ -51,7 +61,7 @@ export class GoreSystem {
 
       const angle = Math.random() * Math.PI * 2;
       const spd = 4 + Math.random() * 10;
-      this.particles.push({
+      this.pushParticle({
         mesh,
         vel: new THREE.Vector3(Math.cos(angle) * spd, 4 + Math.random() * 8, Math.sin(angle) * spd),
         life: 2.6 + Math.random() * 1.4,
@@ -65,14 +75,18 @@ export class GoreSystem {
   }
 
   spawnSparks(pos: THREE.Vector3, color: number, count = 8, speed = 8): void {
-    const mat = new THREE.MeshBasicMaterial({ color });
+    let mat = this.sparkMats.get(color);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color });
+      this.sparkMats.set(color, mat);
+    }
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
       mesh.position.copy(pos);
       this.scene.add(mesh);
 
       const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.2, Math.random() - 0.5).normalize();
-      this.particles.push({
+      this.pushParticle({
         mesh,
         vel: dir.multiplyScalar(speed * (0.4 + Math.random() * 0.8)),
         life: 0.35 + Math.random() * 0.35,

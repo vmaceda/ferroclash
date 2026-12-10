@@ -489,6 +489,8 @@ export class ProjectileSystem {
       pool.tickTimer -= dt;
       if (pool.life <= 0) {
         this.scene.remove(pool.mesh);
+        pool.mesh.geometry.dispose();
+        (pool.mesh.material as THREE.Material).dispose();
         this.pools.splice(i, 1);
         continue;
       }
@@ -510,6 +512,8 @@ export class ProjectileSystem {
       b.life -= dt;
       if (b.life <= 0) {
         this.scene.remove(b.line);
+        b.line.geometry.dispose();
+        (b.line.material as THREE.Material).dispose();
         this.beams.splice(i, 1);
       } else {
         (b.line.material as THREE.MeshBasicMaterial).opacity = b.life / b.maxLife;
@@ -523,6 +527,8 @@ export class ProjectileSystem {
       if (f.life <= 0) {
         this.scene.remove(f.light);
         this.scene.remove(f.sphere);
+        f.sphere.geometry.dispose();
+        (f.sphere.material as THREE.Material).dispose();
         this.flashes.splice(i, 1);
       } else {
         const t = f.life / f.maxLife;
@@ -534,12 +540,26 @@ export class ProjectileSystem {
   }
 
   clear(): void {
-    for (const p of this.projectiles) this.scene.remove(p.mesh);
-    for (const b of this.beams) this.scene.remove(b.line);
-    for (const p of this.pools) this.scene.remove(p.mesh);
+    for (const p of this.projectiles) {
+      this.scene.remove(p.mesh);
+      p.mesh.geometry.dispose();
+      (p.mesh.material as THREE.Material).dispose();
+    }
+    for (const b of this.beams) {
+      this.scene.remove(b.line);
+      b.line.geometry.dispose();
+      (b.line.material as THREE.Material).dispose();
+    }
+    for (const p of this.pools) {
+      this.scene.remove(p.mesh);
+      p.mesh.geometry.dispose();
+      (p.mesh.material as THREE.Material).dispose();
+    }
     for (const f of this.flashes) {
       this.scene.remove(f.light);
       this.scene.remove(f.sphere);
+      f.sphere.geometry.dispose();
+      (f.sphere.material as THREE.Material).dispose();
     }
     this.projectiles = [];
     this.beams = [];

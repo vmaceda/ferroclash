@@ -237,12 +237,37 @@ export class GameWorld {
     soundEngine.startMusic();
   }
 
+  private disposeObjectTree(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          m?.dispose();
+        }
+      }
+    });
+  }
+
+  public setForegroundActive(active: boolean): void {
+    if (!active) {
+      this.paused = true;
+      soundEngine.stopMusic();
+      // Release large offscreen bloom/render-target buffers in non-foreground state
+      this.composer.setSize(1, 1);
+      this.bloomPass.resolution.set(1, 1);
+    } else {
+      this.applyQuality();
+    }
+  }
+
   private loadLevel(): void {
     // Cleanup old
     for (const b of this.bots) b.destroy(this.scene);
     this.bots = [];
     this.gore.clear();
     this.projectiles.clear();
+    this.disposeObjectTree(this.levelGroup);
     while (this.levelGroup.children.length > 0) {
       this.levelGroup.remove(this.levelGroup.children[0]);
     }

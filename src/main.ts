@@ -148,6 +148,7 @@ menuOverlay.querySelector('#btn-launch')!.addEventListener('click', () => {
 pauseOverlay.querySelector('#btn-resume')!.addEventListener('click', () => {
   world.paused = false;
   pauseOverlay.classList.add('hidden');
+  soundEngine.startMusic();
   world.input.requestPointerLock();
 });
 
@@ -212,10 +213,22 @@ function showAugmentChoices() {
   augmentOverlay.classList.remove('hidden');
 }
 
+// Pause & release offscreen GPU buffers when app enters background (Play Console Memory Optimization)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    world.setForegroundActive(false);
+    if (inGame) world.input.exitPointerLock();
+  } else {
+    world.setForegroundActive(true);
+    lastTime = performance.now();
+  }
+});
+
 // Main Loop
 let lastTime = performance.now();
 function loop(now: number) {
   requestAnimationFrame(loop);
+  if (document.hidden) return;
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 

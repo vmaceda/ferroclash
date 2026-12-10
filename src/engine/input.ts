@@ -130,7 +130,11 @@ export class InputManager {
 
   requestPointerLock(): void {
     if (this.canvas && !this.isTouchDevice) {
-      this.canvas.requestPointerLock?.();
+      try {
+        Promise.resolve(this.canvas.requestPointerLock?.()).catch(() => {});
+      } catch {
+        // Ignore pointer lock rejections in embedded/restricted contexts
+      }
     }
   }
 
