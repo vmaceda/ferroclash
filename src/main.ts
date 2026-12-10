@@ -324,6 +324,7 @@ pauseOverlay.querySelector('#btn-quit')!.addEventListener('click', () => {
   hud.setVisible(false);
   menuOverlay.classList.remove('hidden');
   soundEngine.stopMusic();
+  soundEngine.startMenuMusic(true);
   world.initMenuShowcase(selectedMode, currentSeed);
 });
 
@@ -343,6 +344,7 @@ endOverlay.querySelector('#btn-end-menu')!.addEventListener('click', () => {
   hud.setVisible(false);
   menuOverlay.classList.remove('hidden');
   soundEngine.stopMusic();
+  soundEngine.startMenuMusic(true);
   world.initMenuShowcase(selectedMode, currentSeed);
 });
 
@@ -383,15 +385,18 @@ function showAugmentChoices() {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     world.setForegroundActive(false);
+    soundEngine.pauseMenuMusic();
     if (inGame) world.input.exitPointerLock();
   } else {
     world.setForegroundActive(true);
+    if (!inGame) soundEngine.startMenuMusic(false);
     lastTime = performance.now();
   }
 });
 
-// Boot live 3D arena showcase immediately behind Main Menu
+// Boot live 3D arena showcase + opening/menu theme immediately behind Main Menu
 world.initMenuShowcase(selectedMode, currentSeed);
+soundEngine.startMenuMusic(true);
 
 // Main Loop
 let lastTime = performance.now();

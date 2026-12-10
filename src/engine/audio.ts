@@ -7,6 +7,9 @@ class SoundEngine {
   private musicVol = 0.35;
   private musicTimer: number | null = null;
   private musicStep = 0;
+  private menuAudio: HTMLAudioElement | null = null;
+  private menuMusicWanted = false;
+  private menuUnlockBound = false;
 
   init(): void {
     if (!this.ctx) {
@@ -22,6 +25,65 @@ class SoundEngine {
   setVolumes(sfx: number, music: number): void {
     this.sfxVol = Math.max(0, Math.min(1, sfx));
     this.musicVol = Math.max(0, Math.min(1, music));
+    if (this.menuAudio) {
+      this.menuAudio.volume = this.musicVol;
+    }
+  }
+
+  private ensureMenuAudio(): HTMLAudioElement {
+    if (!this.menuAudio) {
+      const audio = new Audio('./audio/menu_theme.mp3?v=20261210_1');
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = this.musicVol;
+      this.menuAudio = audio;
+    }
+    return this.menuAudio;
+  }
+
+  private bindMenuUnlock(): void {
+    if (this.menuUnlockBound) return;
+    this.menuUnlockBound = true;
+    const tryUnlock = () => {
+      this.menuUnlockBound = false;
+      window.removeEventListener('pointerdown', tryUnlock);
+      window.removeEventListener('keydown', tryUnlock);
+      window.removeEventListener('touchstart', tryUnlock);
+      if (this.menuMusicWanted && this.menuAudio && this.menuAudio.paused) {
+        this.menuAudio.play().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', tryUnlock, { passive: true });
+    window.addEventListener('keydown', tryUnlock, { passive: true });
+    window.addEventListener('touchstart', tryUnlock, { passive: true });
+  }
+
+  startMenuMusic(restart = false): void {
+    this.menuMusicWanted = true;
+    const audio = this.ensureMenuAudio();
+    audio.volume = this.musicVol;
+    if (restart) {
+      audio.currentTime = 0;
+    }
+    if (audio.paused) {
+      audio.play().catch(() => {
+        this.bindMenuUnlock();
+      });
+    }
+  }
+
+  pauseMenuMusic(): void {
+    if (this.menuAudio && !this.menuAudio.paused) {
+      this.menuAudio.pause();
+    }
+  }
+
+  stopMenuMusic(): void {
+    this.menuMusicWanted = false;
+    if (this.menuAudio) {
+      this.menuAudio.pause();
+      this.menuAudio.currentTime = 0;
+    }
   }
 
   private createNoiseBuffer(): void {
@@ -224,6 +286,7 @@ class SoundEngine {
   }
 
   startMusic(): void {
+    this.stopMenuMusic();
     this.init();
     if (this.musicTimer !== null) return;
     const bassNotes = [55, 55, 65.4, 55, 73.4, 55, 82.4, 65.4];
