@@ -69,6 +69,8 @@ export class Player {
   };
 
   private jumpPadCooldown = 0;
+  private jumpPadLaunchHorizSpeed = 0;
+  private jumpPadAirLockTimer = 0;
   private teleCooldown = 0;
 
   resetForSpawn(pos: THREE.Vector3, yaw: number, team: Team = 'none'): void {
@@ -138,6 +140,7 @@ export class Player {
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
     if (this.dodgeCooldown > 0) this.dodgeCooldown -= dt;
     if (this.jumpPadCooldown > 0) this.jumpPadCooldown -= dt;
+    if (this.jumpPadAirLockTimer > 0) this.jumpPadAirLockTimer -= dt;
     if (this.teleCooldown > 0) this.teleCooldown -= dt;
     if (this.overchargeTimer > 0) this.overchargeTimer -= dt;
     if (this.velocityTimer > 0) this.velocityTimer -= dt;
@@ -175,6 +178,8 @@ export class Player {
 
     if (this.grounded) {
       this.airDodgesLeft = this.augments.airDodgeCharges;
+      this.jumpPadLaunchHorizSpeed = 0;
+      this.jumpPadAirLockTimer = 0;
       // Snappy UT99-style ground acceleration
       const targetVx = wishDir.x * maxRunSpeed;
       const targetVz = wishDir.z * maxRunSpeed;
@@ -187,13 +192,15 @@ export class Player {
         this.grounded = false;
       }
     } else {
-      // Crisp air control
-      const airAccel = 26 * dt;
+      // Crisp air control (lightly damped right after jump pad takeoff so arcs stay accurate)
+      const airControlScale = this.jumpPadAirLockTimer > 0 ? 0.22 : 1.0;
+      const airAccel = 26 * airControlScale * dt;
       this.vel.x += wishDir.x * airAccel;
       this.vel.z += wishDir.z * airAccel;
       const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
-      if (horizSpeed > maxRunSpeed * 1.45) {
-        const scale = (maxRunSpeed * 1.45) / horizSpeed;
+      const airCap = Math.max(maxRunSpeed * 1.45, this.jumpPadLaunchHorizSpeed);
+      if (horizSpeed > airCap) {
+        const scale = airCap / horizSpeed;
         this.vel.x *= scale;
         this.vel.z *= scale;
       }
@@ -244,6 +251,8 @@ export class Player {
         const dist = Math.hypot(this.pos.x - jp.position.x, this.pos.z - jp.position.z);
         if (dist < jp.radius && Math.abs(this.pos.y - jp.position.y) < 1.8) {
           this.vel.copy(jp.velocity);
+          this.jumpPadLaunchHorizSpeed = Math.hypot(jp.velocity.x, jp.velocity.z);
+          this.jumpPadAirLockTimer = 0.28;
           this.grounded = false;
           this.jumpPadCooldown = 0.4;
           this.fovKick = 11;

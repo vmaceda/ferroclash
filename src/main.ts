@@ -21,56 +21,99 @@ const settings: GameSettings = {
   musicVolume: 0.35,
 };
 
+const buildLabel = `BUILD #${__BUILD_NUMBER__} • ${__BUILD_SHA__}`;
+const buildFullLabel = `v${__APP_VERSION__} // ${buildLabel} (${__BUILD_DATE__})`;
+
 const world = new GameWorld(app, settings);
 
 let selectedMode: GameModeType = 'gauntlet';
+let currentSeed = randomSeedString();
 let inGame = false;
 
 // Main Menu + Pause + Augment + End Screen UI
 const menuOverlay = document.createElement('div');
 menuOverlay.className = 'overlay-screen';
 menuOverlay.innerHTML = `
-  <h1 class="title-logo">FERROCLASH</h1>
-  <div class="subtitle">HYPER-ARENA // PROCEDURAL 2.5D RUN & GUN</div>
+  <div class="title-wrap">
+    <h1 class="title-logo">FERROCLASH</h1>
+    <div class="subtitle">HYPER-ARENA // PROCEDURAL 2.5D RUN & GUN</div>
+  </div>
   <div class="panel">
+    <div class="hazard-bar"></div>
     <div class="mode-grid">
       <button class="btn active" data-mode="gauntlet">GAUNTLET<br/><small>Procedural Stages</small></button>
-      <button class="btn" data-mode="deathmatch">DEATHMATCH<br/><small>Arena Bot Match</small></button>
-      <button class="btn" data-mode="ctf">CAPTURE FLAG<br/><small>Dual-Tower CTF</small></button>
+      <button class="btn" data-mode="deathmatch">DEATHMATCH<br/><small>3-Tier Arena Bots</small></button>
+      <button class="btn" data-mode="ctf">CAPTURE FLAG<br/><small>Dual-Keep CTF</small></button>
     </div>
-    <div class="row">
-      <span>ARENA SEED</span>
-      <div>
-        <input type="text" id="seed-input" value="${randomSeedString()}" />
-        <button class="btn" id="btn-rand-seed" style="padding:6px 10px;">🎲</button>
+
+    <div class="settings-grid">
+      <div class="row">
+        <span>ARENA SEED</span>
+        <div class="slider-wrap">
+          <input type="text" id="seed-input" value="${currentSeed}" />
+          <button class="btn" id="btn-rand-seed" style="padding:6px 10px;" title="Randomize Seed">🎲</button>
+        </div>
+      </div>
+      <div class="row">
+        <span>GRAPHICS</span>
+        <select id="sel-quality" class="btn" style="padding:6px 10px;font-size:0.78rem;">
+          <option value="low">LOW (MAX FPS)</option>
+          <option value="medium" selected>MEDIUM (BLOOM)</option>
+          <option value="high">HIGH (ULTRA)</option>
+        </select>
+      </div>
+      <div class="row">
+        <span>FIELD OF VIEW</span>
+        <div class="slider-wrap">
+          <input type="range" id="rng-fov" min="75" max="120" step="1" value="${settings.fov}" />
+          <span class="slider-val" id="val-fov">${settings.fov}°</span>
+        </div>
+      </div>
+      <div class="row">
+        <span>SENSITIVITY</span>
+        <div class="slider-wrap">
+          <input type="range" id="rng-sens" min="0.3" max="2.5" step="0.1" value="${settings.mouseSensitivity.toFixed(1)}" />
+          <span class="slider-val" id="val-sens">${settings.mouseSensitivity.toFixed(1)}x</span>
+        </div>
+      </div>
+      <div class="row">
+        <span>SFX VOLUME</span>
+        <div class="slider-wrap">
+          <input type="range" id="rng-sfx" min="0" max="100" step="5" value="${Math.round(settings.sfxVolume * 100)}" />
+          <span class="slider-val" id="val-sfx">${Math.round(settings.sfxVolume * 100)}%</span>
+        </div>
+      </div>
+      <div class="row">
+        <span>MUSIC VOLUME</span>
+        <div class="slider-wrap">
+          <input type="range" id="rng-music" min="0" max="100" step="5" value="${Math.round(settings.musicVolume * 100)}" />
+          <span class="slider-val" id="val-music">${Math.round(settings.musicVolume * 100)}%</span>
+        </div>
+      </div>
+      <div class="row">
+        <span>TOUCH HUD</span>
+        <select id="sel-touch" class="btn" style="padding:6px 10px;font-size:0.78rem;">
+          <option value="auto" selected>AUTO</option>
+          <option value="on">ALWAYS ON</option>
+          <option value="off">OFF</option>
+        </select>
+      </div>
+      <div class="row">
+        <span>AUTO-FIRE + ASSIST</span>
+        <label style="cursor:pointer;"><input type="checkbox" id="chk-autofire" checked /> Enabled</label>
       </div>
     </div>
-    <div class="row">
-      <span>GRAPHICS QUALITY</span>
-      <select id="sel-quality" class="btn" style="padding:6px 10px;">
-        <option value="low">LOW (NO BLOOM / MAX FPS)</option>
-        <option value="medium" selected>MEDIUM (BLOOM + ACES)</option>
-        <option value="high">HIGH (ULTRA BLOOM)</option>
-      </select>
-    </div>
-    <div class="row">
-      <span>MOBILE TOUCH HUD</span>
-      <select id="sel-touch" class="btn" style="padding:6px 10px;">
-        <option value="auto" selected>AUTO-DETECT</option>
-        <option value="on">ALWAYS ON (TEST)</option>
-        <option value="off">OFF</option>
-      </select>
-    </div>
-    <div class="row">
-      <span>MOBILE AUTO-FIRE & ASSIST</span>
-      <label><input type="checkbox" id="chk-autofire" checked /> Auto-Fire + Aim/Look Assist</label>
-    </div>
-    <div style="font-size:0.75rem;color:#94a3b8;margin-top:8px;line-height:1.4;">
+
+    <div class="controls-strip">
       <b>PC:</b> WASD + Double-Tap/Shift Dodge • Mouse L/R Fire & Alt-Fire • 1-7 / Wheel Weapons<br/>
-      <b>XBOX:</b> Left/Right Stick • RT/LT Fire/Alt • A Jump • B/LB Dodge • Y/RB Cycle<br/>
-      <b>MOBILE:</b> Virtual Twin-Stick + Look Assist + Aim Assist + Auto-Fire
+      <b>GAMEPAD / MOBILE:</b> Twin-Stick • RT/LT Fire/Alt • A Jump • Look & Aim Assist
     </div>
+
     <button class="btn btn-primary" id="btn-launch">ENTER ARENA</button>
+    <div class="menu-footer">
+      <span>LIVE 3D ARENA PREVIEW</span>
+      <span class="build-badge" id="menu-build-badge">${buildFullLabel}</span>
+    </div>
   </div>
 `;
 app.appendChild(menuOverlay);
@@ -78,11 +121,44 @@ app.appendChild(menuOverlay);
 const pauseOverlay = document.createElement('div');
 pauseOverlay.className = 'overlay-screen hidden';
 pauseOverlay.innerHTML = `
-  <h2 class="title-logo" style="font-size:2.4rem;">PAUSED</h2>
-  <div class="panel" style="max-width:420px;">
+  <h2 class="title-logo" style="font-size:2.6rem;">PAUSED</h2>
+  <div class="panel" style="max-width:460px;">
+    <div class="hazard-bar"></div>
+    <div class="row">
+      <span>FIELD OF VIEW</span>
+      <div class="slider-wrap">
+        <input type="range" id="pause-fov" min="75" max="120" step="1" value="${settings.fov}" />
+        <span class="slider-val" id="pause-val-fov">${settings.fov}°</span>
+      </div>
+    </div>
+    <div class="row">
+      <span>SENSITIVITY</span>
+      <div class="slider-wrap">
+        <input type="range" id="pause-sens" min="0.3" max="2.5" step="0.1" value="${settings.mouseSensitivity.toFixed(1)}" />
+        <span class="slider-val" id="pause-val-sens">${settings.mouseSensitivity.toFixed(1)}x</span>
+      </div>
+    </div>
+    <div class="row">
+      <span>SFX VOLUME</span>
+      <div class="slider-wrap">
+        <input type="range" id="pause-sfx" min="0" max="100" step="5" value="${Math.round(settings.sfxVolume * 100)}" />
+        <span class="slider-val" id="pause-val-sfx">${Math.round(settings.sfxVolume * 100)}%</span>
+      </div>
+    </div>
+    <div class="row">
+      <span>MUSIC VOLUME</span>
+      <div class="slider-wrap">
+        <input type="range" id="pause-music" min="0" max="100" step="5" value="${Math.round(settings.musicVolume * 100)}" />
+        <span class="slider-val" id="pause-val-music">${Math.round(settings.musicVolume * 100)}%</span>
+      </div>
+    </div>
     <button class="btn btn-primary" id="btn-resume">RESUME COMBAT</button>
     <button class="btn" id="btn-new-seed" style="width:100%;margin-top:10px;">NEW RANDOM STAGE</button>
     <button class="btn" id="btn-quit" style="width:100%;margin-top:10px;">MAIN MENU</button>
+    <div class="menu-footer">
+      <span>SYSTEM DIAGNOSTIC</span>
+      <span class="build-badge" id="pause-build-badge">${buildLabel}</span>
+    </div>
   </div>
 `;
 app.appendChild(pauseOverlay);
@@ -90,7 +166,7 @@ app.appendChild(pauseOverlay);
 const augmentOverlay = document.createElement('div');
 augmentOverlay.className = 'overlay-screen hidden';
 augmentOverlay.innerHTML = `
-  <h2 class="title-logo" style="font-size:2.2rem;">STAGE CLEARED!</h2>
+  <h2 class="title-logo" style="font-size:2.4rem;">STAGE CLEARED!</h2>
   <div class="subtitle">SELECT AN ARENA AUGMENT FOR THE NEXT STAGE</div>
   <div class="panel" id="augment-choices" style="display:grid;gap:10px;"></div>
 `;
@@ -99,8 +175,9 @@ app.appendChild(augmentOverlay);
 const endOverlay = document.createElement('div');
 endOverlay.className = 'overlay-screen hidden';
 endOverlay.innerHTML = `
-  <h2 class="title-logo" id="end-title" style="font-size:2.3rem;">MATCH OVER</h2>
-  <div class="panel" style="max-width:460px;">
+  <h2 class="title-logo" id="end-title" style="font-size:2.4rem;">MATCH OVER</h2>
+  <div class="panel" style="max-width:480px;">
+    <div class="hazard-bar"></div>
     <div id="end-scores" style="margin-bottom:14px;font-size:0.9rem;"></div>
     <button class="btn btn-primary" id="btn-rematch">PLAY AGAIN</button>
     <button class="btn" id="btn-end-menu" style="width:100%;margin-top:10px;">MAIN MENU</button>
@@ -115,17 +192,91 @@ const hud = new HUD(app, world.input, () => {
   }
 });
 
+function syncSettingsUI(): void {
+  (menuOverlay.querySelector('#rng-fov') as HTMLInputElement).value = String(settings.fov);
+  menuOverlay.querySelector('#val-fov')!.textContent = `${settings.fov}°`;
+  (pauseOverlay.querySelector('#pause-fov') as HTMLInputElement).value = String(settings.fov);
+  pauseOverlay.querySelector('#pause-val-fov')!.textContent = `${settings.fov}°`;
+
+  (menuOverlay.querySelector('#rng-sens') as HTMLInputElement).value = settings.mouseSensitivity.toFixed(1);
+  menuOverlay.querySelector('#val-sens')!.textContent = `${settings.mouseSensitivity.toFixed(1)}x`;
+  (pauseOverlay.querySelector('#pause-sens') as HTMLInputElement).value = settings.mouseSensitivity.toFixed(1);
+  pauseOverlay.querySelector('#pause-val-sens')!.textContent = `${settings.mouseSensitivity.toFixed(1)}x`;
+
+  const sfxPct = Math.round(settings.sfxVolume * 100);
+  (menuOverlay.querySelector('#rng-sfx') as HTMLInputElement).value = String(sfxPct);
+  menuOverlay.querySelector('#val-sfx')!.textContent = `${sfxPct}%`;
+  (pauseOverlay.querySelector('#pause-sfx') as HTMLInputElement).value = String(sfxPct);
+  pauseOverlay.querySelector('#pause-val-sfx')!.textContent = `${sfxPct}%`;
+
+  const musPct = Math.round(settings.musicVolume * 100);
+  (menuOverlay.querySelector('#rng-music') as HTMLInputElement).value = String(musPct);
+  menuOverlay.querySelector('#val-music')!.textContent = `${musPct}%`;
+  (pauseOverlay.querySelector('#pause-music') as HTMLInputElement).value = String(musPct);
+  pauseOverlay.querySelector('#pause-val-music')!.textContent = `${musPct}%`;
+}
+
+function wireSlider(selector: string, onChange: (val: number) => void): void {
+  for (const el of [menuOverlay.querySelector(selector), pauseOverlay.querySelector(selector)]) {
+    if (!el) continue;
+    el.addEventListener('input', () => {
+      onChange(parseFloat((el as HTMLInputElement).value));
+      syncSettingsUI();
+    });
+  }
+}
+
+wireSlider('#rng-fov', (v) => { settings.fov = v; });
+wireSlider('#pause-fov', (v) => { settings.fov = v; });
+wireSlider('#rng-sens', (v) => { settings.mouseSensitivity = v; });
+wireSlider('#pause-sens', (v) => { settings.mouseSensitivity = v; });
+wireSlider('#rng-sfx', (v) => {
+  settings.sfxVolume = v / 100;
+  soundEngine.setVolumes(settings.sfxVolume, settings.musicVolume);
+});
+wireSlider('#pause-sfx', (v) => {
+  settings.sfxVolume = v / 100;
+  soundEngine.setVolumes(settings.sfxVolume, settings.musicVolume);
+});
+wireSlider('#rng-music', (v) => {
+  settings.musicVolume = v / 100;
+  soundEngine.setVolumes(settings.sfxVolume, settings.musicVolume);
+});
+wireSlider('#pause-music', (v) => {
+  settings.musicVolume = v / 100;
+  soundEngine.setVolumes(settings.sfxVolume, settings.musicVolume);
+});
+
+// UI Button Hover SFX
+for (const container of [menuOverlay, pauseOverlay, endOverlay]) {
+  container.querySelectorAll('.btn').forEach((b) => {
+    b.addEventListener('mouseenter', () => soundEngine.playUiHover());
+  });
+}
+
 // Wire Menu Events
 menuOverlay.querySelectorAll('[data-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
+    soundEngine.playUiClick();
     menuOverlay.querySelectorAll('[data-mode]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     selectedMode = btn.getAttribute('data-mode') as GameModeType;
+    currentSeed = (menuOverlay.querySelector('#seed-input') as HTMLInputElement).value || currentSeed;
+    world.initMenuShowcase(selectedMode, currentSeed);
   });
 });
 
 menuOverlay.querySelector('#btn-rand-seed')!.addEventListener('click', () => {
-  (menuOverlay.querySelector('#seed-input') as HTMLInputElement).value = randomSeedString();
+  soundEngine.playUiClick();
+  currentSeed = randomSeedString();
+  (menuOverlay.querySelector('#seed-input') as HTMLInputElement).value = currentSeed;
+  world.initMenuShowcase(selectedMode, currentSeed);
+});
+
+menuOverlay.querySelector('#sel-quality')!.addEventListener('change', (e) => {
+  soundEngine.playUiClick();
+  settings.quality = (e.target as HTMLSelectElement).value as GameSettings['quality'];
+  world.applyQuality();
 });
 
 menuOverlay.querySelector('#btn-launch')!.addEventListener('click', () => {
@@ -135,8 +286,10 @@ menuOverlay.querySelector('#btn-launch')!.addEventListener('click', () => {
   world.applyQuality();
   soundEngine.init();
   soundEngine.setVolumes(settings.sfxVolume, settings.musicVolume);
+  soundEngine.playUiLaunch();
 
   const seed = (menuOverlay.querySelector('#seed-input') as HTMLInputElement).value || randomSeedString();
+  currentSeed = seed;
   world.startMatch(selectedMode, seed, 1);
   inGame = true;
   world.paused = false;
@@ -146,6 +299,7 @@ menuOverlay.querySelector('#btn-launch')!.addEventListener('click', () => {
 });
 
 pauseOverlay.querySelector('#btn-resume')!.addEventListener('click', () => {
+  soundEngine.playUiClick();
   world.paused = false;
   pauseOverlay.classList.add('hidden');
   soundEngine.startMusic();
@@ -153,33 +307,43 @@ pauseOverlay.querySelector('#btn-resume')!.addEventListener('click', () => {
 });
 
 pauseOverlay.querySelector('#btn-new-seed')!.addEventListener('click', () => {
+  soundEngine.playUiClick();
   world.paused = false;
   pauseOverlay.classList.add('hidden');
-  world.startMatch(selectedMode, randomSeedString(), 1);
+  currentSeed = randomSeedString();
+  (menuOverlay.querySelector('#seed-input') as HTMLInputElement).value = currentSeed;
+  world.startMatch(selectedMode, currentSeed, 1);
   world.input.requestPointerLock();
 });
 
 pauseOverlay.querySelector('#btn-quit')!.addEventListener('click', () => {
+  soundEngine.playUiClick();
   inGame = false;
   world.paused = false;
   pauseOverlay.classList.add('hidden');
   hud.setVisible(false);
   menuOverlay.classList.remove('hidden');
   soundEngine.stopMusic();
+  world.initMenuShowcase(selectedMode, currentSeed);
 });
 
 endOverlay.querySelector('#btn-rematch')!.addEventListener('click', () => {
+  soundEngine.playUiLaunch();
   endOverlay.classList.add('hidden');
-  world.startMatch(selectedMode, randomSeedString(), 1);
+  currentSeed = randomSeedString();
+  (menuOverlay.querySelector('#seed-input') as HTMLInputElement).value = currentSeed;
+  world.startMatch(selectedMode, currentSeed, 1);
   world.input.requestPointerLock();
 });
 
 endOverlay.querySelector('#btn-end-menu')!.addEventListener('click', () => {
+  soundEngine.playUiClick();
   inGame = false;
   endOverlay.classList.add('hidden');
   hud.setVisible(false);
   menuOverlay.classList.remove('hidden');
   soundEngine.stopMusic();
+  world.initMenuShowcase(selectedMode, currentSeed);
 });
 
 // Click canvas to re-acquire pointer lock during combat
@@ -201,7 +365,9 @@ function showAugmentChoices() {
     btn.className = 'btn';
     btn.style.textAlign = 'left';
     btn.innerHTML = `<div style="color:#ff5a1f;font-size:1.05rem;">${aug.name}</div><div style="font-size:0.8rem;color:#cbd5e1;margin-top:4px;">${aug.description}</div>`;
+    btn.addEventListener('mouseenter', () => soundEngine.playUiHover());
     btn.addEventListener('click', () => {
+      soundEngine.playUiLaunch();
       aug.apply(world.player.augments);
       augmentOverlay.classList.add('hidden');
       augmentChoicesShown = false;
@@ -224,6 +390,9 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// Boot live 3D arena showcase immediately behind Main Menu
+world.initMenuShowcase(selectedMode, currentSeed);
+
 // Main Loop
 let lastTime = performance.now();
 function loop(now: number) {
@@ -233,7 +402,7 @@ function loop(now: number) {
   lastTime = now;
 
   if (!inGame) {
-    world.renderer.render(world.scene, world.camera);
+    world.updateMenuShowcase(dt);
     return;
   }
 

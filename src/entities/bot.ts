@@ -90,6 +90,7 @@ export class BotEntity {
   private strafeTimer = 0;
   private currentWaypoint = -1;
   private jumpPadCooldown = 0;
+  private jumpPadAirLockTimer = 0;
 
   constructor(
     id: string,
@@ -344,6 +345,7 @@ export class BotEntity {
 
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
     if (this.jumpPadCooldown > 0) this.jumpPadCooldown -= dt;
+    if (this.jumpPadAirLockTimer > 0) this.jumpPadAirLockTimer -= dt;
     this.strafeTimer -= dt;
     if (this.strafeTimer <= 0) {
       this.strafeDir = Math.random() < 0.5 ? -1 : 1;
@@ -442,9 +444,10 @@ export class BotEntity {
     if (wishDir.lengthSq() > 0) wishDir.normalize();
 
     if (this.grounded) {
+      this.jumpPadAirLockTimer = 0;
       this.vel.x = THREE.MathUtils.lerp(this.vel.x, wishDir.x * moveSpeed, Math.min(1, dt * 10));
       this.vel.z = THREE.MathUtils.lerp(this.vel.z, wishDir.z * moveSpeed, Math.min(1, dt * 10));
-    } else {
+    } else if (this.jumpPadAirLockTimer <= 0) {
       this.vel.x += wishDir.x * 14 * dt;
       this.vel.z += wishDir.z * 14 * dt;
     }
@@ -466,6 +469,7 @@ export class BotEntity {
           this.vel.copy(jp.velocity);
           this.grounded = false;
           this.jumpPadCooldown = 0.5;
+          this.jumpPadAirLockTimer = 0.35;
           break;
         }
       }

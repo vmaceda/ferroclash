@@ -26,6 +26,7 @@ export interface AABB {
 export interface JumpPad {
   id: string;
   position: THREE.Vector3;
+  target?: THREE.Vector3;
   radius: number;
   velocity: THREE.Vector3;
 }

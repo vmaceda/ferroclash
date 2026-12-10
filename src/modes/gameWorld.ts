@@ -11,6 +11,7 @@ import {
   Augment,
   GameModeType,
   GameSettings,
+  JumpPad,
   KillFeedEntry,
   LevelData,
   QualityTier,
@@ -23,7 +24,7 @@ import { Player } from '../entities/player';
 import { buildBakedAOLevelGroup } from '../procgen/aoMesh';
 import { generateLevel } from '../procgen/levels';
 import { ArchetypeId, getPickupTexture } from '../procgen/sprites';
-import { createLavaMaterial, createProceduralMaterials, TextureSet } from '../procgen/textures';
+import { createLavaMaterial, createProceduralMaterials, createSkyboxTexture, TextureSet } from '../procgen/textures';
 import { ArenaTheme, pickTheme } from '../procgen/themes';
 import { DamageableTarget, ProjectileSystem } from '../weapons/projectiles';
 import { WeaponViewmodel } from '../weapons/viewmodel';
@@ -102,7 +103,7 @@ export interface HUDState {
 
 export class GameWorld {
   public scene = new THREE.Scene();
-  public camera = new THREE.PerspectiveCamera(90, window.innerWidth / window.innerHeight, 0.1, 220);
+  public camera = new THREE.PerspectiveCamera(90, window.innerWidth / window.innerHeight, 0.1, 450);
   public renderer: THREE.WebGLRenderer;
   public player = new Player();
   public input = new InputManager();
@@ -149,7 +150,10 @@ export class GameWorld {
   private theme: ArenaTheme = pickTheme('IRON-99', 1);
   private animatedPrisms: THREE.Mesh[] = [];
   private animatedJumpRings: THREE.Object3D[] = [];
+  private animatedJumpArcs: { mesh: THREE.Mesh; jp: JumpPad; phase: number; totalTime: number }[] = [];
   private animatedTeleRings: THREE.Object3D[] = [];
+  private flickerLights: { light: THREE.PointLight; base: number; phase: number }[] = [];
+  private pipeVents: THREE.Vector3[] = [];
   private extractionRing?: THREE.Object3D;
   private arenaKitTemplates = new Map<string, THREE.Object3D>();
   private kitPropsGroup = new THREE.Group();
@@ -157,6 +161,7 @@ export class GameWorld {
   private playerLavaCooldown = 0;
   private botLavaCooldowns = new Map<string, number>();
   private animTime = 0;
+  private ambientVfxTimer = 0;
 
   constructor(container: HTMLElement, public settings: GameSettings) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
@@ -181,6 +186,17 @@ export class GameWorld {
     this.materials = createProceduralMaterials();
     this.gore = new GoreSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene, this.gore);
+    this.projectiles.onExplosion = (pos, radius, heavy) => {
+      const dist = this.player.pos.distanceTo(pos);
+      const maxRange = radius * 3.8 + 10;
+      if (dist < maxRange && this.player.alive) {
+        const factor = Math.max(0, 1 - dist / maxRange);
+        this.player.screenShake = Math.min(0.65, this.player.screenShake + factor * (heavy ? 0.45 : 0.25));
+        if (dist < radius * 1.8) {
+          this.player.fovKick = Math.max(this.player.fovKick, factor * (heavy ? 6.5 : 3.5));
+        }
+      }
+    };
     this.viewmodel = new WeaponViewmodel(this.camera);
     this.loadArenaKit();
 
@@ -243,8 +259,39 @@ export class GameWorld {
       };
     }
 
+    this.viewmodel.group.visible = true;
+    this.camera.up.set(0, 1, 0);
+    this.camera.rotation.set(0, 0, 0);
     this.loadLevel();
     soundEngine.startMusic();
+  }
+
+  public initMenuShowcase(mode: GameModeType, seed: string): void {
+    this.mode = mode;
+    this.seed = seed || 'IRON-99';
+    this.stage = 1;
+    this.viewmodel.group.visible = false;
+    this.buildLevelEnvironment();
+  }
+
+  public updateMenuShowcase(dt: number): void {
+    this.updateArenaAtmosphere(dt, this.camera.position);
+    this.gore.update(dt, this.level ? this.level.blocks : [], this.camera.position);
+
+    const t = this.animTime * 0.14;
+    const rad = this.mode === 'deathmatch' ? 38 : this.mode === 'ctf' ? 42 : 28;
+    const cx = Math.cos(t) * rad;
+    const cz = this.mode === 'gauntlet' ? -24 + Math.sin(t * 1.2) * 28 : Math.sin(t) * rad;
+    const cy = 14.5 + Math.sin(t * 2.1) * 3.2;
+
+    this.camera.position.set(cx, cy, cz);
+    const lookTarget = this.mode === 'gauntlet' ? new THREE.Vector3(0, 3.0, -24) : new THREE.Vector3(0, 3.5, 0);
+    this.camera.lookAt(lookTarget);
+    if (Math.abs(this.camera.fov - this.settings.fov) > 0.2) {
+      this.camera.fov = this.settings.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.composer.render();
   }
 
   private disposeObjectTree(root: THREE.Object3D): void {
@@ -255,6 +302,9 @@ export class GameWorld {
         if (obj.userData.isSharedMaterial) return;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
+          if (obj.userData.disposeMap && m && 'map' in m && m.map) {
+            (m.map as THREE.Texture).dispose();
+          }
           m?.dispose();
         }
       }
@@ -264,7 +314,7 @@ export class GameWorld {
   private loadArenaKit(): void {
     const loader = new GLTFLoader();
     loader.load(
-      './models/arena_kit.glb?v=20261210_1',
+      './models/arena_kit.glb?v=20261210_2',
       (gltf) => {
         const names = [
           'arena_brutalist_arch',
@@ -312,33 +362,41 @@ export class GameWorld {
       this.kitPropsGroup.remove(this.kitPropsGroup.children[0]);
     }
     this.animatedJumpRings = [];
+    this.animatedJumpArcs = [];
     this.animatedTeleRings = [];
+    this.flickerLights = [];
+    this.pipeVents = [];
     this.extractionRing = undefined;
     this.extractionMesh = undefined;
 
-    let pointLightBudget = 8;
+    let pointLightBudget = 10;
 
     // 1. Lava Pit Warm Orange Uplights (Priority 1)
     for (const pit of this.level.hazardPits) {
       if (pointLightBudget > 0) {
-        const l = new THREE.PointLight(0xff6b1a, 4.5, 16);
-        l.position.set((pit.minX + pit.maxX) / 2, pit.lavaY + 1.8, (pit.minZ + pit.maxZ) / 2);
+        const l = new THREE.PointLight(0xff6b1a, 5.2, 22);
+        l.position.set((pit.minX + pit.maxX) / 2, pit.lavaY + 2.0, (pit.minZ + pit.maxZ) / 2);
         this.kitPropsGroup.add(l);
+        this.flickerLights.push({ light: l, base: 5.2, phase: Math.random() * 6.28 });
         pointLightBudget--;
       }
     }
 
-    // 2. Jump Pads (Blender hydraulic pad or primitive fallback)
+    // 2. Jump Pads (Blender hydraulic pad rotated toward target + trajectory chevrons)
     const jpRingMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(this.theme.accent).multiplyScalar(1.5),
       toneMapped: false,
     });
+    const arcOrbGeo = new THREE.OctahedronGeometry(0.22, 0);
     for (const jp of this.level.jumpPads) {
       const kitPad = this.cloneKitPiece('arena_jump_pad');
       if (kitPad) {
         kitPad.position.copy(jp.position).add(new THREE.Vector3(0, -0.1, 0));
         const s = jp.radius / 2.0;
         kitPad.scale.setScalar(s);
+        if (jp.target) {
+          kitPad.rotation.y = Math.atan2(jp.target.x - jp.position.x, jp.target.z - jp.position.z);
+        }
         const rings = kitPad.getObjectByName('JP_Rings');
         if (rings) this.animatedJumpRings.push(rings);
         this.kitPropsGroup.add(kitPad);
@@ -353,9 +411,29 @@ export class GameWorld {
         this.kitPropsGroup.add(halo);
       }
 
+      // Holographic trajectory nodes showing landing direction cleanly
+      if (jp.target) {
+        const g = 26;
+        const tUp = jp.velocity.y / g;
+        const apexY = jp.position.y + 0.5 * jp.velocity.y * tUp;
+        const tDown = Math.sqrt((2 * Math.max(0.5, apexY - jp.target.y)) / g);
+        const totalTime = tUp + tDown;
+        for (let a = 0; a < 4; a++) {
+          const orbMat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color(this.theme.accent).multiplyScalar(1.4),
+            transparent: true,
+            opacity: 0.75,
+            toneMapped: false,
+          });
+          const orb = new THREE.Mesh(arcOrbGeo, orbMat);
+          this.kitPropsGroup.add(orb);
+          this.animatedJumpArcs.push({ mesh: orb, jp, phase: a / 4, totalTime });
+        }
+      }
+
       if (pointLightBudget > 0) {
-        const light = new THREE.PointLight(this.theme.accent, 3.0, 9);
-        light.position.copy(jp.position).add(new THREE.Vector3(0, 1.1, 0));
+        const light = new THREE.PointLight(this.theme.accent, 3.4, 11);
+        light.position.copy(jp.position).add(new THREE.Vector3(0, 1.2, 0));
         this.kitPropsGroup.add(light);
         pointLightBudget--;
       }
@@ -409,10 +487,14 @@ export class GameWorld {
         }
         this.kitPropsGroup.add(kitObj);
       }
+      if (prop.kind === 'pipes_cluster') {
+        this.pipeVents.push(prop.position.clone().add(new THREE.Vector3(0, 5.2, 0)));
+      }
       if (prop.kind === 'wall_sconce' && pointLightBudget > 0) {
-        const l = new THREE.PointLight(0xffbe55, 3.2, 12);
+        const l = new THREE.PointLight(0xffbe55, 3.8, 15);
         l.position.copy(prop.position).add(new THREE.Vector3(0, -0.2, 0));
         this.kitPropsGroup.add(l);
+        this.flickerLights.push({ light: l, base: 3.8, phase: Math.random() * 6.28 });
         pointLightBudget--;
       }
     }
@@ -430,7 +512,7 @@ export class GameWorld {
     }
   }
 
-  private loadLevel(): void {
+  private buildLevelEnvironment(): void {
     // Cleanup old
     for (const b of this.bots) b.destroy(this.scene);
     this.bots = [];
@@ -455,6 +537,20 @@ export class GameWorld {
     this.hemiLight.color.setHex(this.theme.ambientSky);
     this.hemiLight.groundColor.setHex(this.theme.ambientGround);
     this.sunLight.color.setHex(this.theme.sunColor);
+
+    // Procedural Gothic-Industrial Megastructure Skybox Dome
+    const skyTex = createSkyboxTexture(this.theme);
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(280, 24, 16),
+      new THREE.MeshBasicMaterial({
+        map: skyTex,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    skyDome.userData.disposeMap = true;
+    this.levelGroup.add(skyDome);
 
     this.level = generateLevel(this.mode, this.seed, this.stage);
 
@@ -523,6 +619,10 @@ export class GameWorld {
       this.blueFlagMesh.position.copy(this.level.blueFlagPos).add(new THREE.Vector3(0, 1.5, 0));
       this.levelGroup.add(this.blueFlagMesh);
     }
+  }
+
+  private loadLevel(): void {
+    this.buildLevelEnvironment();
 
     // Spawn Player
     const playerTeam: Team = this.mode === 'ctf' ? 'blue' : 'none';
@@ -748,14 +848,29 @@ export class GameWorld {
 
         for (let i = 0; i < count; i++) {
           const ang = (i / count) * Math.PI * 2;
-          const spread = count === 1 ? 0 : 0.06;
-          const dir = aimDir
-            .clone()
-            .addScaledVector(right, Math.cos(ang) * spread)
-            .addScaledVector(up, Math.sin(ang) * spread)
-            .normalize();
           const pKind = count > 1 ? 'micro_rocket' : 'rocket';
-          this.projectiles.spawnProjectile(pKind, 'player', p.team, 'Hydra-6 Salvo', spawnPos, dir.multiplyScalar(36), dmgMult, p.augments.splashRadiusMult);
+          const spiral =
+            count > 1
+              ? {
+                  baseDir: aimDir.clone(),
+                  right: right.clone(),
+                  up: up.clone(),
+                  angle: ang,
+                  speed: 11.5,
+                  maxRadius: 0.56,
+                }
+              : undefined;
+          this.projectiles.spawnProjectile(
+            pKind,
+            'player',
+            p.team,
+            'Hydra-6 Salvo',
+            spawnPos,
+            aimDir.clone().multiplyScalar(36),
+            dmgMult,
+            p.augments.splashRadiusMult,
+            spiral
+          );
         }
         return;
       }
@@ -1100,6 +1215,7 @@ export class GameWorld {
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = this.player.yaw;
     this.camera.rotation.x = this.player.pitch;
+    this.camera.rotation.z = 0;
 
     const targetFov = (this.player.zoomed ? 38 : this.settings.fov) + this.player.fovKick;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
@@ -1107,24 +1223,7 @@ export class GameWorld {
       this.camera.updateProjectionMatrix();
     }
 
-    this.animTime += dt;
-    if (this.lavaMat.map) {
-      this.lavaMat.map.offset.x += dt * 0.04;
-      this.lavaMat.map.offset.y += dt * 0.03;
-    }
-    for (let i = 0; i < this.animatedPrisms.length; i++) {
-      const pr = this.animatedPrisms[i];
-      pr.rotation.y = this.animTime * 1.4 + i;
-      pr.rotation.x = Math.sin(this.animTime * 1.1 + i) * 0.35;
-    }
-    for (let i = 0; i < this.animatedJumpRings.length; i++) {
-      const jr = this.animatedJumpRings[i];
-      jr.position.y = Math.sin(this.animTime * 4.5 + i) * 0.16;
-      jr.rotation.y += dt * 1.8;
-    }
-    for (let i = 0; i < this.animatedTeleRings.length; i++) {
-      this.animatedTeleRings[i].rotation.z += dt * 2.2;
-    }
+    this.updateArenaAtmosphere(dt, this.camera.position);
 
     const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
     this.viewmodel.update(
@@ -1184,6 +1283,64 @@ export class GameWorld {
       usingGamepad: input.usingGamepad,
       usingTouch: input.usingTouch,
     };
+  }
+
+  private updateArenaAtmosphere(dt: number, camPos: THREE.Vector3): void {
+    this.animTime += dt;
+    if (this.lavaMat.map) {
+      this.lavaMat.map.offset.x += dt * 0.04;
+      this.lavaMat.map.offset.y += dt * 0.03;
+    }
+    for (let i = 0; i < this.animatedPrisms.length; i++) {
+      const pr = this.animatedPrisms[i];
+      pr.rotation.y = this.animTime * 1.4 + i;
+      pr.rotation.x = Math.sin(this.animTime * 1.1 + i) * 0.35;
+    }
+    for (let i = 0; i < this.animatedJumpRings.length; i++) {
+      const jr = this.animatedJumpRings[i];
+      jr.position.y = Math.sin(this.animTime * 4.5 + i) * 0.16;
+      jr.rotation.y += dt * 1.8;
+    }
+    for (let i = 0; i < this.animatedJumpArcs.length; i++) {
+      const a = this.animatedJumpArcs[i];
+      const frac = (this.animTime * 0.72 + a.phase) % 1;
+      const t = frac * 0.52 * a.totalTime;
+      a.mesh.position.set(
+        a.jp.position.x + a.jp.velocity.x * t,
+        a.jp.position.y + 0.55 + a.jp.velocity.y * t - 0.5 * 26 * t * t,
+        a.jp.position.z + a.jp.velocity.z * t
+      );
+      a.mesh.rotation.y += dt * 3.0;
+      (a.mesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(frac * Math.PI) * 0.85;
+    }
+    for (let i = 0; i < this.animatedTeleRings.length; i++) {
+      this.animatedTeleRings[i].rotation.z += dt * 2.2;
+    }
+    for (let i = 0; i < this.flickerLights.length; i++) {
+      const fl = this.flickerLights[i];
+      fl.light.intensity =
+        fl.base * (0.88 + 0.12 * Math.sin(this.animTime * 7.5 + fl.phase) * Math.cos(this.animTime * 3.1 + fl.phase));
+    }
+
+    this.ambientVfxTimer += dt;
+    if (this.ambientVfxTimer >= 0.16 && this.level) {
+      this.ambientVfxTimer = 0;
+      if (this.level.hazardPits.length > 0) {
+        const pit = this.level.hazardPits[Math.floor(Math.random() * this.level.hazardPits.length)];
+        const ex = THREE.MathUtils.lerp(pit.minX, pit.maxX, Math.random());
+        const ez = THREE.MathUtils.lerp(pit.minZ, pit.maxZ, Math.random());
+        const ePos = new THREE.Vector3(ex, pit.lavaY + 0.35, ez);
+        if (ePos.distanceToSquared(camPos) < 65 * 65) {
+          this.gore.spawnAmbientEmber(ePos);
+        }
+      }
+      if (this.pipeVents.length > 0 && Math.random() < 0.65) {
+        const vent = this.pipeVents[Math.floor(Math.random() * this.pipeVents.length)];
+        if (vent.distanceToSquared(camPos) < 55 * 55) {
+          this.gore.spawnSteamPuff(vent, new THREE.Vector3(0, 1, 0));
+        }
+      }
+    }
   }
 
   private updateCTF(): void {

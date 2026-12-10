@@ -108,7 +108,7 @@ export class InputManager {
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (document.pointerLockElement === this.canvas) {
+      if (document.pointerLockElement === this.canvas || e.target === this.canvas) {
         this.mouseButtons.add(e.button);
       }
     });
@@ -120,7 +120,7 @@ export class InputManager {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (document.pointerLockElement === this.canvas) {
+        if (document.pointerLockElement === this.canvas || e.target === this.canvas) {
           this.wheelDelta += Math.sign(e.deltaY);
         }
       },

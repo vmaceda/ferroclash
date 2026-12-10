@@ -188,6 +188,23 @@ class SoundEngine {
     this.playTone(140, 48, 0.15, 'sawtooth', 0.22);
   }
 
+  playUiHover(): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    this.playTone(680, 940, 0.035, 'triangle', 0.08);
+  }
+
+  playUiClick(): void {
+    this.init();
+    this.playTone(320, 140, 0.06, 'square', 0.16);
+  }
+
+  playUiLaunch(): void {
+    this.init();
+    this.playTone(110, 440, 0.32, 'sawtooth', 0.28);
+    this.playTone(220, 660, 0.28, 'triangle', 0.2, 0.04);
+    this.playNoise(0.28, 1200, 'bandpass', 0.22);
+  }
+
   announce(text: string): void {
     this.init();
     // Dramatic synth sting + Web Speech API arena voice
