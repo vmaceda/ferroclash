@@ -395,7 +395,7 @@ export class ProjectileSystem {
           const closest = origin.clone().addScaledVector(dir, proj);
           if (closest.distanceTo(pr.pos) < pr.radius + 0.55) {
             this.spawnBeam(origin, pr.pos, 0x00ffff, 0.14, true);
-            soundEngine.playResonanceCombo();
+            soundEngine.playResonanceCombo(pr.pos);
             this.detonateExplosion(pr.pos, 11.5, 165, ownerId, ownerTeam, 'RESONANCE COMBO', 0x00ffff, targets);
             this.removeProjectile(i);
             return { hitEnemy: true, killedEnemy: false };
@@ -413,10 +413,12 @@ export class ProjectileSystem {
     }
     if (wallHit) {
       if (pierce) {
+        soundEngine.playHitscanImpact('railgun', wallHit.point);
         this.gore.spawnSparkCone(wallHit.point, wallHit.normal, 0xc084fc, 14, 11);
         this.gore.spawnSurfaceDecal(wallHit.point, wallHit.normal, 'rail', 1.35);
         this.spawnShockwaveRing(wallHit.point.clone().addScaledVector(wallHit.normal, 0.05), 0xa855f7, 2.1, wallHit.normal, 0.28);
       } else {
+        soundEngine.playHitscanImpact('prism', wallHit.point);
         this.gore.spawnSparkCone(wallHit.point, wallHit.normal, 0x00e5ff, 10, 8);
         this.gore.spawnSurfaceDecal(wallHit.point, wallHit.normal, 'scorch', 0.9);
         this.spawnElectricArcs(wallHit.point, 0x00e5ff, 4, 1.8);
@@ -704,7 +706,7 @@ export class ProjectileSystem {
       p.age += dt;
       if (p.life <= 0) {
         if (p.kind === 'singularity') {
-          soundEngine.playExplosion(true);
+          soundEngine.playProjectileHit('singularity', p.pos);
           this.detonateExplosion(p.pos, p.splashRadius, p.damage, p.ownerId, p.ownerTeam, p.weaponLabel, 0xec4899, targets);
         }
         this.removeProjectile(i);
@@ -763,7 +765,7 @@ export class ProjectileSystem {
         const vert = Math.abs(p.pos.y - t.center.y);
         if (horiz <= t.radius + p.radius && vert <= t.height * 0.55 + p.radius) {
           if (p.splashRadius > 0) {
-            soundEngine.playExplosion(p.kind === 'singularity');
+            soundEngine.playProjectileHit(p.kind, p.pos);
             this.detonateExplosion(
               p.pos,
               p.splashRadius,
@@ -775,6 +777,7 @@ export class ProjectileSystem {
               targets
             );
           } else {
+            soundEngine.playProjectileHit(p.kind, p.pos);
             const kb = p.vel.clone().normalize().multiplyScalar(8);
             t.applyDamage(p.damage, kb, p.ownerId, p.weaponLabel);
             this.gore.spawnBloodSpray(p.pos, 8);
@@ -799,7 +802,7 @@ export class ProjectileSystem {
             p.mesh.lookAt(p.pos.clone().add(p.vel));
           }
           p.bouncesLeft--;
-          soundEngine.playRicochet();
+          soundEngine.playRicochet(p.kind, p.pos);
           if (p.kind === 'cleaver') {
             this.gore.spawnSparkCone(p.pos, col.normal, 0xf97316, 10, 11);
             this.gore.spawnSparkCone(p.pos, col.normal, 0xfef08a, 4, 9);
@@ -810,24 +813,26 @@ export class ProjectileSystem {
           }
         } else {
           if (p.kind === 'canister') {
-            soundEngine.playExplosion(false);
+            soundEngine.playProjectileHit('canister', p.pos);
             this.detonateExplosion(p.pos, p.splashRadius, p.damage, p.ownerId, p.ownerTeam, p.weaponLabel, 0xf59e0b, targets, col.normal);
             for (let s = 0; s < 12; s++) {
               const sDir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.6 + 0.1, Math.random() - 0.5).normalize();
               this.spawnProjectile('shard', p.ownerId, p.ownerTeam, p.weaponLabel, p.pos.clone().addScaledVector(col.normal, 0.3), sDir.multiplyScalar(32));
             }
           } else if (p.kind === 'sludge') {
+            soundEngine.playProjectileHit('sludge', p.pos);
             this.gore.spawnSparkCone(p.pos, col.normal, 0x4ade80, 8, 7);
             this.gore.spawnSurfaceDecal(p.pos, col.normal, 'acid', 1.1);
             this.spawnAcidPool(p.pos, p.ownerId, p.ownerTeam);
           } else if (p.kind === 'sludge_mega') {
+            soundEngine.playProjectileHit('sludge_mega', p.pos);
             this.detonateExplosion(p.pos, p.splashRadius, p.damage, p.ownerId, p.ownerTeam, p.weaponLabel, 0x22c55e, targets, col.normal);
             for (let s = 0; s < 5; s++) {
               const off = new THREE.Vector3((Math.random() - 0.5) * 4, 0.1, (Math.random() - 0.5) * 4);
               this.spawnAcidPool(p.pos.clone().add(off), p.ownerId, p.ownerTeam);
             }
           } else if (p.splashRadius > 0) {
-            soundEngine.playExplosion(p.kind === 'singularity');
+            soundEngine.playProjectileHit(p.kind, p.pos);
             this.detonateExplosion(
               p.pos,
               p.splashRadius,
@@ -840,6 +845,7 @@ export class ProjectileSystem {
               col.normal
             );
           } else {
+            soundEngine.playProjectileHit(p.kind, p.pos);
             this.gore.spawnSparkCone(p.pos, col.normal, p.color, 7, 7);
           }
           this.removeProjectile(i);
@@ -944,6 +950,7 @@ export class ProjectileSystem {
   }
 
   clear(): void {
+    soundEngine.stopAllProjectileLoops();
     for (const p of this.projectiles) {
       this.scene.remove(p.mesh);
       if (p.light) this.scene.remove(p.light);

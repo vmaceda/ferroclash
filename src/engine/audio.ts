@@ -1,4 +1,76 @@
+import * as THREE from 'three';
 import { WeaponId } from './types';
+
+export type SfxKey =
+  | 'hydra_fire_primary'
+  | 'hydra_fire_alt'
+  | 'hydra_travel'
+  | 'hydra_hit'
+  | 'shredder_fire_primary'
+  | 'shredder_fire_alt'
+  | 'shredder_travel'
+  | 'shredder_hit'
+  | 'prism_fire_primary'
+  | 'prism_fire_alt'
+  | 'prism_orb_travel'
+  | 'prism_hit'
+  | 'prism_combo_hit'
+  | 'cleaver_fire_primary'
+  | 'cleaver_fire_alt'
+  | 'cleaver_travel'
+  | 'cleaver_ricochet'
+  | 'cleaver_hit_exp'
+  | 'sludge_fire_primary'
+  | 'sludge_fire_alt'
+  | 'sludge_travel'
+  | 'sludge_hit'
+  | 'railgun_fire_primary'
+  | 'railgun_zoom'
+  | 'railgun_hit'
+  | 'singularity_fire_primary'
+  | 'singularity_fire_alt'
+  | 'singularity_travel'
+  | 'singularity_hit';
+
+const SFX_FILES: Record<SfxKey, string> = {
+  hydra_fire_primary: './audio/sfx/hydra_fire_primary.ogg?v=20261210_1',
+  hydra_fire_alt: './audio/sfx/hydra_fire_alt.ogg?v=20261210_1',
+  hydra_travel: './audio/sfx/hydra_travel.ogg?v=20261210_1',
+  hydra_hit: './audio/sfx/hydra_hit.ogg?v=20261210_1',
+  shredder_fire_primary: './audio/sfx/shredder_fire_primary.ogg?v=20261210_1',
+  shredder_fire_alt: './audio/sfx/shredder_fire_alt.ogg?v=20261210_1',
+  shredder_travel: './audio/sfx/shredder_travel.ogg?v=20261210_1',
+  shredder_hit: './audio/sfx/shredder_hit.ogg?v=20261210_1',
+  prism_fire_primary: './audio/sfx/prism_fire_primary.ogg?v=20261210_1',
+  prism_fire_alt: './audio/sfx/prism_fire_alt.ogg?v=20261210_1',
+  prism_orb_travel: './audio/sfx/prism_orb_travel.ogg?v=20261210_1',
+  prism_hit: './audio/sfx/prism_hit.ogg?v=20261210_1',
+  prism_combo_hit: './audio/sfx/prism_combo_hit.ogg?v=20261210_1',
+  cleaver_fire_primary: './audio/sfx/cleaver_fire_primary.ogg?v=20261210_1',
+  cleaver_fire_alt: './audio/sfx/cleaver_fire_alt.ogg?v=20261210_1',
+  cleaver_travel: './audio/sfx/cleaver_travel.ogg?v=20261210_1',
+  cleaver_ricochet: './audio/sfx/cleaver_ricochet.ogg?v=20261210_1',
+  cleaver_hit_exp: './audio/sfx/cleaver_hit_exp.ogg?v=20261210_1',
+  sludge_fire_primary: './audio/sfx/sludge_fire_primary.ogg?v=20261210_1',
+  sludge_fire_alt: './audio/sfx/sludge_fire_alt.ogg?v=20261210_1',
+  sludge_travel: './audio/sfx/sludge_travel.ogg?v=20261210_1',
+  sludge_hit: './audio/sfx/sludge_hit.ogg?v=20261210_1',
+  railgun_fire_primary: './audio/sfx/railgun_fire_primary.ogg?v=20261210_1',
+  railgun_zoom: './audio/sfx/railgun_zoom.ogg?v=20261210_1',
+  railgun_hit: './audio/sfx/railgun_hit.ogg?v=20261210_1',
+  singularity_fire_primary: './audio/sfx/singularity_fire_primary.ogg?v=20261210_1',
+  singularity_fire_alt: './audio/sfx/singularity_fire_alt.ogg?v=20261210_1',
+  singularity_travel: './audio/sfx/singularity_travel.ogg?v=20261210_1',
+  singularity_hit: './audio/sfx/singularity_hit.ogg?v=20261210_1',
+};
+
+const MAX_TRAVEL_VOICES = 6;
+
+interface TravelVoice {
+  src: AudioBufferSourceNode;
+  panner: PannerNode;
+  gain: GainNode;
+}
 
 const STAGE_TRACKS = [
   './audio/stage_1.mp3?v=20261210_1',
@@ -9,7 +81,11 @@ const STAGE_TRACKS = [
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private sfxGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private sfxBuffers = new Map<SfxKey, AudioBuffer>();
+  private sfxPreloadStarted = false;
+  private travelVoices = new Map<number, TravelVoice>();
   private sfxVol = 0.7;
   private musicVol = 0.35;
   private musicTimer: number | null = null;
@@ -26,16 +102,38 @@ class SoundEngine {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.gain.value = this.sfxVol;
+      this.sfxGain.connect(this.ctx.destination);
       this.createNoiseBuffer();
+      this.preloadSfx();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
   }
 
+  private preloadSfx(): void {
+    if (this.sfxPreloadStarted || !this.ctx) return;
+    this.sfxPreloadStarted = true;
+    const ctx = this.ctx;
+    for (const [key, url] of Object.entries(SFX_FILES) as [SfxKey, string][]) {
+      fetch(url)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+        .then((decoded) => {
+          if (decoded) this.sfxBuffers.set(key, decoded);
+        })
+        .catch(() => {});
+    }
+  }
+
   setVolumes(sfx: number, music: number): void {
     this.sfxVol = Math.max(0, Math.min(1, sfx));
     this.musicVol = Math.max(0, Math.min(1, music));
+    if (this.sfxGain) {
+      this.sfxGain.gain.value = this.sfxVol;
+    }
     if (this.menuAudio) {
       this.menuAudio.volume = this.musicVol;
     }
@@ -157,8 +255,184 @@ class SoundEngine {
     src.stop(now + duration);
   }
 
+  private playBuffer(key: SfxKey, gainVal = 0.8, playbackRate = 1.0): boolean {
+    if (!this.ctx || !this.sfxGain || this.sfxVol <= 0.01) return false;
+    const buf = this.sfxBuffers.get(key);
+    if (!buf) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = playbackRate;
+    const gain = this.ctx.createGain();
+    gain.gain.value = gainVal;
+    src.connect(gain);
+    gain.connect(this.sfxGain);
+    src.start();
+    return true;
+  }
+
+  private playBufferAt(key: SfxKey, pos: THREE.Vector3, gainVal = 0.85, playbackRate = 1.0): boolean {
+    if (!this.ctx || !this.sfxGain || this.sfxVol <= 0.01) return false;
+    const buf = this.sfxBuffers.get(key);
+    if (!buf) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = playbackRate;
+    const panner = this.ctx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = 5;
+    panner.maxDistance = 75;
+    panner.rolloffFactor = 1.1;
+    panner.positionX.value = pos.x;
+    panner.positionY.value = pos.y;
+    panner.positionZ.value = pos.z;
+    const gain = this.ctx.createGain();
+    gain.gain.value = gainVal;
+    src.connect(panner);
+    panner.connect(gain);
+    gain.connect(this.sfxGain);
+    src.start();
+    return true;
+  }
+
+  updateListener(pos: THREE.Vector3, forward: THREE.Vector3): void {
+    if (!this.ctx) return;
+    const l = this.ctx.listener;
+    if (l.positionX) {
+      l.positionX.value = pos.x;
+      l.positionY.value = pos.y;
+      l.positionZ.value = pos.z;
+      l.forwardX.value = forward.x;
+      l.forwardY.value = forward.y;
+      l.forwardZ.value = forward.z;
+      l.upX.value = 0;
+      l.upY.value = 1;
+      l.upZ.value = 0;
+    } else if (l.setPosition) {
+      l.setPosition(pos.x, pos.y, pos.z);
+      l.setOrientation(forward.x, forward.y, forward.z, 0, 1, 0);
+    }
+  }
+
+  private static travelKeyForKind(kind: string): SfxKey | null {
+    switch (kind) {
+      case 'rocket':
+      case 'micro_rocket':
+        return 'hydra_travel';
+      case 'shard':
+      case 'canister':
+        return 'shredder_travel';
+      case 'prism_orb':
+        return 'prism_orb_travel';
+      case 'cleaver':
+      case 'cleaver_exp':
+        return 'cleaver_travel';
+      case 'sludge':
+      case 'sludge_mega':
+        return 'sludge_travel';
+      case 'singularity':
+        return 'singularity_travel';
+      default:
+        return null;
+    }
+  }
+
+  syncProjectileTravelLoops(
+    projectiles: Array<{ id: number; kind: string; pos: THREE.Vector3 }>,
+    listenerPos: THREE.Vector3
+  ): void {
+    if (!this.ctx || !this.sfxGain || this.sfxVol <= 0.01) {
+      this.stopAllProjectileLoops();
+      return;
+    }
+
+    const candidates: Array<{ id: number; key: SfxKey; pos: THREE.Vector3; distSq: number }> = [];
+    const maxDistSq = 55 * 55;
+    for (const p of projectiles) {
+      const key = SoundEngine.travelKeyForKind(p.kind);
+      if (!key || !this.sfxBuffers.has(key)) continue;
+      const dSq = p.pos.distanceToSquared(listenerPos);
+      if (dSq <= maxDistSq) {
+        candidates.push({ id: p.id, key, pos: p.pos, distSq: dSq });
+      }
+    }
+
+    candidates.sort((a, b) => a.distSq - b.distSq);
+    const active = candidates.slice(0, MAX_TRAVEL_VOICES);
+    const activeIds = new Set(active.map((c) => c.id));
+
+    for (const [id, voice] of this.travelVoices) {
+      if (!activeIds.has(id)) {
+        try {
+          voice.src.stop();
+          voice.src.disconnect();
+          voice.panner.disconnect();
+          voice.gain.disconnect();
+        } catch {
+          // Ignore already stopped
+        }
+        this.travelVoices.delete(id);
+      }
+    }
+
+    for (const c of active) {
+      let voice = this.travelVoices.get(c.id);
+      if (!voice) {
+        const buf = this.sfxBuffers.get(c.key);
+        if (!buf) continue;
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const panner = this.ctx.createPanner();
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'inverse';
+        panner.refDistance = 4;
+        panner.maxDistance = 55;
+        panner.rolloffFactor = 1.25;
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0.42;
+        src.connect(panner);
+        panner.connect(gain);
+        gain.connect(this.sfxGain);
+        src.start(0, Math.random() * Math.max(0.1, buf.duration * 0.5));
+        voice = { src, panner, gain };
+        this.travelVoices.set(c.id, voice);
+      }
+      voice.panner.positionX.value = c.pos.x;
+      voice.panner.positionY.value = c.pos.y;
+      voice.panner.positionZ.value = c.pos.z;
+    }
+  }
+
+  stopAllProjectileLoops(): void {
+    for (const [, voice] of this.travelVoices) {
+      try {
+        voice.src.stop();
+        voice.src.disconnect();
+        voice.panner.disconnect();
+        voice.gain.disconnect();
+      } catch {
+        // Ignore already stopped
+      }
+    }
+    this.travelVoices.clear();
+  }
+
   playWeaponFire(weapon: WeaponId, alt: boolean): void {
     this.init();
+    const rate = 0.96 + Math.random() * 0.08;
+    const keyMap: Record<WeaponId, SfxKey> = {
+      hydra: alt ? 'hydra_fire_alt' : 'hydra_fire_primary',
+      shredder: alt ? 'shredder_fire_alt' : 'shredder_fire_primary',
+      prism: alt ? 'prism_fire_alt' : 'prism_fire_primary',
+      cleaver: alt ? 'cleaver_fire_alt' : 'cleaver_fire_primary',
+      sludge: alt ? 'sludge_fire_alt' : 'sludge_fire_primary',
+      railgun: 'railgun_fire_primary',
+      singularity: alt ? 'singularity_fire_alt' : 'singularity_fire_primary',
+    };
+    if (this.playBuffer(keyMap[weapon], 0.85, rate)) {
+      return;
+    }
     switch (weapon) {
       case 'hydra':
         this.playTone(180, 45, 0.24, 'sawtooth', 0.35);
@@ -201,6 +475,61 @@ class SoundEngine {
     }
   }
 
+  playRailgunZoom(): void {
+    this.init();
+    if (!this.playBuffer('railgun_zoom', 0.7)) {
+      this.playTone(680, 1120, 0.05, 'sine', 0.14);
+    }
+  }
+
+  playHitscanImpact(weapon: 'prism' | 'railgun', pos?: THREE.Vector3): void {
+    this.init();
+    const key: SfxKey = weapon === 'railgun' ? 'railgun_hit' : 'prism_hit';
+    const played = pos ? this.playBufferAt(key, pos, 0.75) : this.playBuffer(key, 0.75);
+    if (!played) {
+      this.playTone(weapon === 'railgun' ? 880 : 1200, 220, 0.1, 'triangle', 0.18);
+    }
+  }
+
+  playProjectileHit(kind: string, pos?: THREE.Vector3): void {
+    this.init();
+    let key: SfxKey = 'hydra_hit';
+    switch (kind) {
+      case 'rocket':
+      case 'micro_rocket':
+        key = 'hydra_hit';
+        break;
+      case 'shard':
+      case 'canister':
+        key = 'shredder_hit';
+        break;
+      case 'prism_orb':
+        key = 'prism_hit';
+        break;
+      case 'cleaver':
+        key = 'cleaver_ricochet';
+        break;
+      case 'cleaver_exp':
+        key = 'cleaver_hit_exp';
+        break;
+      case 'sludge':
+      case 'sludge_mega':
+        key = 'sludge_hit';
+        break;
+      case 'singularity':
+        key = 'singularity_hit';
+        break;
+      default:
+        this.playExplosion(false);
+        return;
+    }
+    const rate = 0.94 + Math.random() * 0.12;
+    const played = pos ? this.playBufferAt(key, pos, 0.85, rate) : this.playBuffer(key, 0.85, rate);
+    if (!played) {
+      this.playExplosion(kind === 'singularity');
+    }
+  }
+
   playHydraLoad(count: number): void {
     this.init();
     this.playTone(340 + count * 65, 420 + count * 65, 0.06, 'square', 0.22);
@@ -208,20 +537,32 @@ class SoundEngine {
 
   playExplosion(heavy = false): void {
     this.init();
+    if (this.playBuffer(heavy ? 'singularity_hit' : 'hydra_hit', heavy ? 0.9 : 0.75)) {
+      return;
+    }
     this.playTone(heavy ? 110 : 140, 24, heavy ? 0.65 : 0.42, 'sawtooth', heavy ? 0.6 : 0.45);
     this.playNoise(heavy ? 0.7 : 0.45, heavy ? 600 : 950, 'lowpass', heavy ? 0.7 : 0.55);
   }
 
-  playResonanceCombo(): void {
+  playResonanceCombo(pos?: THREE.Vector3): void {
     this.init();
+    const played = pos
+      ? this.playBufferAt('prism_combo_hit', pos, 0.95)
+      : this.playBuffer('prism_combo_hit', 0.95);
+    if (played) return;
     this.playTone(1200, 60, 0.75, 'sawtooth', 0.55);
     this.playTone(600, 45, 0.85, 'sine', 0.5);
     this.playNoise(0.65, 1800, 'bandpass', 0.65);
   }
 
-  playRicochet(): void {
+  playRicochet(kind?: string, pos?: THREE.Vector3): void {
     this.init();
-    this.playTone(1600 + Math.random() * 600, 650, 0.08, 'triangle', 0.16);
+    const key: SfxKey = kind === 'cleaver' ? 'cleaver_ricochet' : 'shredder_hit';
+    const rate = 0.92 + Math.random() * 0.16;
+    const played = pos ? this.playBufferAt(key, pos, 0.6, rate) : this.playBuffer(key, 0.6, rate);
+    if (!played) {
+      this.playTone(1600 + Math.random() * 600, 650, 0.08, 'triangle', 0.16);
+    }
   }
 
   playDodge(): void {
@@ -378,6 +719,7 @@ class SoundEngine {
 
   pauseMusic(): void {
     this.stageMusicWanted = false;
+    this.stopAllProjectileLoops();
     if (this.stageAudio && !this.stageAudio.paused) {
       this.stageAudio.pause();
     }
@@ -458,6 +800,7 @@ class SoundEngine {
 
   stopMusic(): void {
     this.stageMusicWanted = false;
+    this.stopAllProjectileLoops();
     if (this.stageAudio) {
       this.stageAudio.pause();
       this.stageAudio.currentTime = 0;

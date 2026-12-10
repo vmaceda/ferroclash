@@ -921,6 +921,7 @@ export class GameWorld {
       if (wId === 'railgun') {
         p.zoomed = !p.zoomed;
         p.fireCooldown = def.altCooldown;
+        soundEngine.playRailgunZoom();
         return;
       }
       if (p.ammo[wId] < def.altAmmoCost) return;
@@ -1140,6 +1141,8 @@ export class GameWorld {
 
       // Projectiles & Gore
       this.projectiles.update(dt, this.level.blocks, targets);
+      soundEngine.updateListener(this.camera.position, lookDir);
+      soundEngine.syncProjectileTravelLoops(this.projectiles.projectiles, this.camera.position);
       this.gore.update(dt, this.level.blocks, this.camera.position);
 
       // Pickups

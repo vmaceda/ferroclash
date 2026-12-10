@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FERROCLASH — Weapon SFX Preview</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #131924;
+      --border: #263144;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 24px 60px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #172030 0%, var(--bg) 60%);
+      color: var(--text);
+    }
+    header {
+      max-width: 1200px;
+      margin: 0 auto 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 16px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.8rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #ff5a1f;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin-top: 4px;
+    }
+    .grid {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--accent, #ff5a1f);
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.35);
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .card-title {
+      font-weight: 800;
+      font-size: 1.1rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--accent, #ff5a1f);
+    }
+    .card-desc {
+      font-size: 0.8rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    .sfx-row {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .sfx-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+    }
+    .sfx-tag {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: #1e293b;
+      color: #cbd5e1;
+      letter-spacing: 0.06em;
+    }
+    .tag-fire { background: rgba(255, 90, 31, 0.2); color: #fdba74; }
+    .tag-travel { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+    .tag-hit { background: rgba(244, 63, 94, 0.2); color: #fda4af; }
+    audio {
+      width: 100%;
+      height: 34px;
+      filter: invert(0.92) hue-rotate(180deg);
+    }
+    .btn {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 5px;
+      padding: 6px 12px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .btn:hover { background: #334155; }
+    .btn-accent {
+      background: var(--accent, #ff5a1f);
+      color: #0b0e14;
+      border-color: transparent;
+    }
+    .btn-accent:hover { filter: brightness(1.1); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Ferroclash — Weapon SFX Preview</h1>
+      <div class="subtitle">Generated via <code>audio-studio</code> MCP (44.1 kHz mono OGG, peak-normalized). Review Firing, Projectile Travel, and Hit/Impact clips below.</div>
+    </div>
+    <button class="btn" id="btn-stop-all">Stop All Audio</button>
+  </header>
+
+  <main class="grid" id="grid"></main>
+
+  <script>
+    const WEAPON_SFX = [
+      {
+        name: '01. Hydra-6 Barrage',
+        accent: '#ff5a1f',
+        desc: 'Primary: High-velocity warhead • Alt: 6-rocket spiral salvo',
+        clips: [
+          { label: 'Primary Fire', tag: 'fire', file: 'hydra_fire_primary.ogg' },
+          { label: 'Alt-Fire (6-Rocket Salvo)', tag: 'fire', file: 'hydra_fire_alt.ogg' },
+          { label: 'Projectile Travel (Loop)', tag: 'travel', file: 'hydra_travel.ogg', loop: true },
+          { label: 'Warhead Detonation Hit', tag: 'hit', file: 'hydra_hit.ogg' },
+        ]
+      },
+      {
+        name: '02. Shrapnel Shredder',
+        accent: '#fbbf24',
+        desc: 'Primary: 10 ricocheting metal shards • Alt: Arcing explosive shrapnel canister',
+        clips: [
+          { label: 'Primary Fire (Flak Blast)', tag: 'fire', file: 'shredder_fire_primary.ogg' },
+          { label: 'Alt-Fire (Canister Launch)', tag: 'fire', file: 'shredder_fire_alt.ogg' },
+          { label: 'Projectile Travel (Loop)', tag: 'travel', file: 'shredder_travel.ogg', loop: true },
+          { label: 'Ricochet & Canister Burst Hit', tag: 'hit', file: 'shredder_hit.ogg' },
+        ]
+      },
+      {
+        name: '03. Prism Resonance Lance',
+        accent: '#00e5ff',
+        desc: 'Primary: Instant cyan beam • Alt: Plasma orb (shoot with Primary for Resonance Implosion)',
+        clips: [
+          { label: 'Primary Fire (Cyan Beam)', tag: 'fire', file: 'prism_fire_primary.ogg' },
+          { label: 'Alt-Fire (Plasma Orb)', tag: 'fire', file: 'prism_fire_alt.ogg' },
+          { label: 'Orb Travel (Loop)', tag: 'travel', file: 'prism_orb_travel.ogg', loop: true },
+          { label: 'Beam Impact Hit', tag: 'hit', file: 'prism_hit.ogg' },
+          { label: 'Resonance Implosion Combo', tag: 'hit', file: 'prism_combo_hit.ogg' },
+        ]
+      },
+      {
+        name: '04. Ricochet Cleaver',
+        accent: '#e2e8f0',
+        desc: 'Primary: Spinning serrated discs (5x wall bounce) • Alt: Explosive heavy sawblade',
+        clips: [
+          { label: 'Primary Fire (Spinning Disc)', tag: 'fire', file: 'cleaver_fire_primary.ogg' },
+          { label: 'Alt-Fire (Explosive Blade)', tag: 'fire', file: 'cleaver_fire_alt.ogg' },
+          { label: 'Sawblade Travel (Loop)', tag: 'travel', file: 'cleaver_travel.ogg', loop: true },
+          { label: 'Wall Ricochet Spark Hit', tag: 'hit', file: 'cleaver_ricochet.ogg' },
+          { label: 'Explosive Blade Detonation', tag: 'hit', file: 'cleaver_hit_exp.ogg' },
+        ]
+      },
+      {
+        name: '05. Caustic Sludge Lobber',
+        accent: '#4ade80',
+        desc: 'Primary: Corrosive globs • Alt: Volatile mega-glob bursting into 6 acid pools',
+        clips: [
+          { label: 'Primary Fire (Bio-Glob)', tag: 'fire', file: 'sludge_fire_primary.ogg' },
+          { label: 'Alt-Fire (Volatile Mega-Glob)', tag: 'fire', file: 'sludge_fire_alt.ogg' },
+          { label: 'Glob Travel (Loop)', tag: 'travel', file: 'sludge_travel.ogg', loop: true },
+          { label: 'Acid Splash & Pool Sizzle', tag: 'hit', file: 'sludge_hit.ogg' },
+        ]
+      },
+      {
+        name: '06. Void-Piercer Railgun',
+        accent: '#a855f7',
+        desc: 'Primary: Piercing hitscan rail slug • Alt: 2.5x Thermal Zoom toggle',
+        clips: [
+          { label: 'Primary Fire (Railgun Crack)', tag: 'fire', file: 'railgun_fire_primary.ogg' },
+          { label: 'Alt-Fire (Thermal Zoom)', tag: 'fire', file: 'railgun_zoom.ogg' },
+          { label: 'Piercing Slug Impact Hit', tag: 'hit', file: 'railgun_hit.ogg' },
+        ]
+      },
+      {
+        name: '07. Singularity Collapse Cannon',
+        accent: '#ec4899',
+        desc: 'Primary: Black hole vortex • Alt: Gravity Repulsor wave',
+        clips: [
+          { label: 'Primary Fire (Black Hole)', tag: 'fire', file: 'singularity_fire_primary.ogg' },
+          { label: 'Alt-Fire (Repulsor Wave)', tag: 'fire', file: 'singularity_fire_alt.ogg' },
+          { label: 'Vortex Travel (Loop)', tag: 'travel', file: 'singularity_travel.ogg', loop: true },
+          { label: 'Singularity Collapse Implosion', tag: 'hit', file: 'singularity_hit.ogg' },
+        ]
+      }
+    ];
+
+    const grid = document.getElementById('grid');
+    const allAudio = [];
+
+    function stopAll() {
+      for (const a of allAudio) {
+        a.pause();
+        a.currentTime = 0;
+      }
+    }
+    document.getElementById('btn-stop-all').addEventListener('click', stopAll);
+
+    for (const w of WEAPON_SFX) {
+      const card = document.createElement('section');
+      card.className = 'card';
+      card.style.setProperty('--accent', w.accent);
+
+      const head = document.createElement('div');
+      head.className = 'card-head';
+      head.innerHTML = `<div class="card-title">${w.name}</div>`;
+
+      const seqBtn = document.createElement('button');
+      seqBtn.className = 'btn btn-accent';
+      seqBtn.textContent = 'Test Sequence';
+      head.appendChild(seqBtn);
+      card.appendChild(head);
+
+      const desc = document.createElement('div');
+      desc.className = 'card-desc';
+      desc.textContent = w.desc;
+      card.appendChild(desc);
+
+      const cardAudios = {};
+      for (const c of w.clips) {
+        const row = document.createElement('div');
+        row.className = 'sfx-row';
+        const tagClass = c.tag === 'fire' ? 'tag-fire' : c.tag === 'travel' ? 'tag-travel' : 'tag-hit';
+        row.innerHTML = `
+          <div class="sfx-meta">
+            <strong>${c.label}</strong>
+            <span class="sfx-tag ${tagClass}">${c.tag}</span>
+          </div>
+        `;
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'metadata';
+        if (c.loop) audio.loop = true;
+        audio.src = `./audio/sfx/${c.file}`;
+        audio.addEventListener('play', () => {
+          for (const other of allAudio) {
+            if (other !== audio && !other.paused) {
+              other.pause();
+            }
+          }
+        });
+        allAudio.push(audio);
+        cardAudios[c.tag] = cardAudios[c.tag] || audio;
+        row.appendChild(audio);
+        card.appendChild(row);
+      }
+
+      seqBtn.addEventListener('click', () => {
+        stopAll();
+        const fire = cardAudios.fire;
+        const travel = cardAudios.travel;
+        const hit = cardAudios.hit;
+        if (!fire) return;
+        fire.currentTime = 0;
+        fire.play();
+        setTimeout(() => {
+          if (travel) {
+            travel.currentTime = 0;
+            travel.play();
+            setTimeout(() => {
+              travel.pause();
+              travel.currentTime = 0;
+              if (hit) {
+                hit.currentTime = 0;
+                hit.play();
+              }
+            }, 950);
+          } else if (hit) {
+            hit.currentTime = 0;
+            hit.play();
+          }
+        }, 420);
+      });
+
+      grid.appendChild(card);
+    }
+  </script>
+</body>
+</html>
