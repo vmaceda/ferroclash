@@ -379,7 +379,7 @@ export class ProjectileSystem {
     blocks: AABB[],
     targets: DamageableTarget[],
     canTriggerPrismOrb: boolean
-  ): { hitEnemy: boolean; killedEnemy: boolean } {
+  ): { hitEnemy: boolean; killedEnemy: boolean; headshot: boolean } {
     const wallHit = raycastBlocks(origin, dir, maxDist, blocks);
     const hitDist = wallHit ? wallHit.distance : maxDist;
     const endPoint = origin.clone().addScaledVector(dir, hitDist);
@@ -398,7 +398,7 @@ export class ProjectileSystem {
             soundEngine.playResonanceCombo(pr.pos);
             this.detonateExplosion(pr.pos, 11.5, 165, ownerId, ownerTeam, 'RESONANCE COMBO', 0x00ffff, targets);
             this.removeProjectile(i);
-            return { hitEnemy: true, killedEnemy: false };
+            return { hitEnemy: true, killedEnemy: false, headshot: false };
           }
         }
       }
@@ -428,6 +428,7 @@ export class ProjectileSystem {
 
     let hitEnemy = false;
     let killedEnemy = false;
+    let headshot = false;
 
     const sorted = targets
       .filter((t) => t.alive && t.id !== ownerId && (ownerTeam === 'none' || t.team !== ownerTeam))
@@ -449,12 +450,13 @@ export class ProjectileSystem {
         t.applyDamage(finalDmg, dir.clone().multiplyScalar(knockback), ownerId, weaponLabel);
         this.gore.spawnBloodSpray(closest, isHeadshot ? 14 : 7);
         hitEnemy = true;
+        if (pierce && isHeadshot) headshot = true;
         if (wasAlive && !t.alive) killedEnemy = true;
         if (!pierce) break;
       }
     }
 
-    return { hitEnemy, killedEnemy };
+    return { hitEnemy, killedEnemy, headshot };
   }
 
   spawnShockwaveRing(

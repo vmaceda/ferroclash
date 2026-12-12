@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FERROCLASH — UT99 Announcer Preview (Voicebox)</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #131924;
+      --border: #263144;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 24px 60px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #1b1730 0%, var(--bg) 60%);
+      color: var(--text);
+    }
+    header {
+      max-width: 1200px;
+      margin: 0 auto 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 16px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.8rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #f97316;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin-top: 4px;
+    }
+    .grid {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--accent, #f97316);
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.35);
+    }
+    .card-title {
+      font-weight: 800;
+      font-size: 1.08rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent, #f97316);
+    }
+    .clip-row {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .clip-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.85rem;
+    }
+    .clip-file {
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-family: ui-monospace, monospace;
+    }
+    audio {
+      width: 100%;
+      height: 34px;
+      filter: invert(0.92) hue-rotate(180deg);
+    }
+    .btn {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 5px;
+      padding: 7px 14px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .btn:hover { background: #334155; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Ferroclash — Announcer Voice Preview</h1>
+      <div class="subtitle">Generated via <strong>Voicebox MCP</strong> (<code>Unreal</code> profile) + light UT99 stadium slapback echo &amp; peak-normalized 44.1 kHz OGG.</div>
+    </div>
+    <button class="btn" id="btn-stop-all">Stop All</button>
+  </header>
+
+  <main class="grid" id="grid"></main>
+
+  <script>
+    const GROUPS = [
+      {
+        title: 'Match & Stage Intros',
+        accent: '#f97316',
+        clips: [
+          { label: 'STAGE N — ELIMINATE HOSTILES', file: 'eliminate_hostiles.ogg' },
+          { label: 'STAGE CLEARED!', file: 'stage_cleared.ogg' },
+          { label: 'DEATHMATCH — 25 FRAGS TO WIN', file: 'deathmatch_start.ogg' },
+          { label: 'CAPTURE THE FLAG — 3 CAPTURES', file: 'ctf_start.ogg' },
+        ]
+      },
+      {
+        title: 'Combat Kills & Streaks',
+        accent: '#ef4444',
+        clips: [
+          { label: 'FIRST SCRAP! (First Kill)', file: 'first_scrap.ogg' },
+          { label: 'TWIN WRECK! (2x Multi-Kill)', file: 'twin_wreck.ogg' },
+          { label: 'TRIPLE SHRED! (3x Multi-Kill)', file: 'triple_shred.ogg' },
+          { label: 'SLAGSTORM! (4x Multi-Kill)', file: 'slagstorm.ogg' },
+          { label: 'CARNAGE! (5x+ Multi-Kill)', file: 'carnage.ogg' },
+          { label: 'APEX OVERLORD! (10-Kill Streak)', file: 'apex_overlord.ogg' },
+          { label: 'SKULLCRACK! (Railgun Headshot)', file: 'skullcrack.ogg' },
+        ]
+      },
+      {
+        title: 'Arena Power-Ups',
+        accent: '#22c55e',
+        clips: [
+          { label: 'OVERCHARGE — 2X DAMAGE!', file: 'overcharge.ogg' },
+          { label: 'VELOCITY BOOST!', file: 'velocity_boost.ogg' },
+        ]
+      },
+      {
+        title: 'Capture The Flag (CTF)',
+        accent: '#38bdf8',
+        clips: [
+          { label: 'RED FLAG TAKEN!', file: 'red_flag_taken.ogg' },
+          { label: 'BLUE FLAG TAKEN!', file: 'blue_flag_taken.ogg' },
+          { label: 'RED FLAG RETURNED!', file: 'red_flag_returned.ogg' },
+          { label: 'BLUE FLAG RETURNED!', file: 'blue_flag_returned.ogg' },
+          { label: 'RED SCORES!', file: 'red_scores.ogg' },
+          { label: 'BLUE SCORES!', file: 'blue_scores.ogg' },
+        ]
+      }
+    ];
+
+    const grid = document.getElementById('grid');
+    const allAudio = [];
+
+    document.getElementById('btn-stop-all').addEventListener('click', () => {
+      for (const a of allAudio) {
+        a.pause();
+        a.currentTime = 0;
+      }
+    });
+
+    for (const g of GROUPS) {
+      const card = document.createElement('section');
+      card.className = 'card';
+      card.style.setProperty('--accent', g.accent);
+
+      const title = document.createElement('div');
+      title.className = 'card-title';
+      title.textContent = g.title;
+      card.appendChild(title);
+
+      for (const c of g.clips) {
+        const row = document.createElement('div');
+        row.className = 'clip-row';
+        row.innerHTML = `
+          <div class="clip-meta">
+            <strong>${c.label}</strong>
+            <span class="clip-file">${c.file}</span>
+          </div>
+        `;
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'metadata';
+        audio.src = `./audio/announcer/${c.file}`;
+        audio.addEventListener('play', () => {
+          for (const other of allAudio) {
+            if (other !== audio && !other.paused) other.pause();
+          }
+        });
+        allAudio.push(audio);
+        row.appendChild(audio);
+        card.appendChild(row);
+      }
+      grid.appendChild(card);
+    }
+  </script>
+</body>
+</html>

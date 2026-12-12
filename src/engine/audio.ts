@@ -66,6 +66,49 @@ const SFX_FILES: Record<SfxKey, string> = {
 
 const MAX_TRAVEL_VOICES = 6;
 
+export type AnnouncerKey =
+  | 'eliminate_hostiles'
+  | 'stage_cleared'
+  | 'deathmatch_start'
+  | 'ctf_start'
+  | 'first_scrap'
+  | 'twin_wreck'
+  | 'triple_shred'
+  | 'slagstorm'
+  | 'carnage'
+  | 'apex_overlord'
+  | 'skullcrack'
+  | 'overcharge'
+  | 'velocity_boost'
+  | 'red_flag_taken'
+  | 'blue_flag_taken'
+  | 'red_flag_returned'
+  | 'blue_flag_returned'
+  | 'red_scores'
+  | 'blue_scores';
+
+const ANNOUNCER_FILES: Record<AnnouncerKey, string> = {
+  eliminate_hostiles: './audio/announcer/eliminate_hostiles.ogg?v=20261212_1',
+  stage_cleared: './audio/announcer/stage_cleared.ogg?v=20261212_1',
+  deathmatch_start: './audio/announcer/deathmatch_start.ogg?v=20261212_1',
+  ctf_start: './audio/announcer/ctf_start.ogg?v=20261212_1',
+  first_scrap: './audio/announcer/first_scrap.ogg?v=20261212_1',
+  twin_wreck: './audio/announcer/twin_wreck.ogg?v=20261212_1',
+  triple_shred: './audio/announcer/triple_shred.ogg?v=20261212_1',
+  slagstorm: './audio/announcer/slagstorm.ogg?v=20261212_1',
+  carnage: './audio/announcer/carnage.ogg?v=20261212_1',
+  apex_overlord: './audio/announcer/apex_overlord.ogg?v=20261212_1',
+  skullcrack: './audio/announcer/skullcrack.ogg?v=20261212_1',
+  overcharge: './audio/announcer/overcharge.ogg?v=20261212_1',
+  velocity_boost: './audio/announcer/velocity_boost.ogg?v=20261212_1',
+  red_flag_taken: './audio/announcer/red_flag_taken.ogg?v=20261212_1',
+  blue_flag_taken: './audio/announcer/blue_flag_taken.ogg?v=20261212_1',
+  red_flag_returned: './audio/announcer/red_flag_returned.ogg?v=20261212_1',
+  blue_flag_returned: './audio/announcer/blue_flag_returned.ogg?v=20261212_1',
+  red_scores: './audio/announcer/red_scores.ogg?v=20261212_1',
+  blue_scores: './audio/announcer/blue_scores.ogg?v=20261212_1',
+};
+
 interface TravelVoice {
   src: AudioBufferSourceNode;
   panner: PannerNode;
@@ -84,6 +127,8 @@ class SoundEngine {
   private sfxGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private sfxBuffers = new Map<SfxKey, AudioBuffer>();
+  private announcerBuffers = new Map<AnnouncerKey, AudioBuffer>();
+  private announcerCurrentSrc: AudioBufferSourceNode | null = null;
   private sfxPreloadStarted = false;
   private travelVoices = new Map<number, TravelVoice>();
   private sfxVol = 0.7;
@@ -123,6 +168,15 @@ class SoundEngine {
         .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
         .then((decoded) => {
           if (decoded) this.sfxBuffers.set(key, decoded);
+        })
+        .catch(() => {});
+    }
+    for (const [key, url] of Object.entries(ANNOUNCER_FILES) as [AnnouncerKey, string][]) {
+      fetch(url)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+        .then((decoded) => {
+          if (decoded) this.announcerBuffers.set(key, decoded);
         })
         .catch(() => {});
     }
@@ -622,11 +676,112 @@ class SoundEngine {
     this.playNoise(0.28, 1200, 'bandpass', 0.22);
   }
 
+  private static mapAnnouncementKey(text: string): AnnouncerKey | null {
+    const upper = text.trim().toUpperCase();
+    if (upper.includes('ELIMINATE HOSTILES')) return 'eliminate_hostiles';
+    switch (upper) {
+      case 'STAGE CLEARED!':
+        return 'stage_cleared';
+      case 'DEATHMATCH — 25 FRAGS TO WIN':
+        return 'deathmatch_start';
+      case 'CAPTURE THE FLAG — 3 CAPTURES':
+        return 'ctf_start';
+      case 'FIRST SCRAP!':
+      case 'FIRST BLOOD!':
+        return 'first_scrap';
+      case 'TWIN WRECK!':
+      case 'DOUBLE KILL!':
+        return 'twin_wreck';
+      case 'TRIPLE SHRED!':
+      case 'MULTI KILL!':
+        return 'triple_shred';
+      case 'SLAGSTORM!':
+      case 'MEGA KILL!':
+        return 'slagstorm';
+      case 'CARNAGE!':
+      case 'MONSTER KILL!':
+        return 'carnage';
+      case 'APEX OVERLORD!':
+      case 'GODLIKE!':
+        return 'apex_overlord';
+      case 'SKULLCRACK!':
+      case 'HEADSHOT!':
+        return 'skullcrack';
+      case 'OVERCHARGE — 2X DAMAGE!':
+        return 'overcharge';
+      case 'VELOCITY BOOST!':
+        return 'velocity_boost';
+      case 'RED FLAG TAKEN!':
+        return 'red_flag_taken';
+      case 'BLUE FLAG TAKEN!':
+        return 'blue_flag_taken';
+      case 'RED FLAG RETURNED!':
+        return 'red_flag_returned';
+      case 'BLUE FLAG RETURNED!':
+        return 'blue_flag_returned';
+      case 'RED SCORES!':
+        return 'red_scores';
+      case 'BLUE SCORES!':
+        return 'blue_scores';
+      default:
+        return null;
+    }
+  }
+
+  private playAnnouncerBuffer(buf: AudioBuffer): void {
+    if (!this.ctx || !this.sfxGain || this.sfxVol <= 0.01) return;
+    if (this.announcerCurrentSrc) {
+      try {
+        this.announcerCurrentSrc.stop();
+        this.announcerCurrentSrc.disconnect();
+      } catch {
+        // Ignore already stopped
+      }
+      this.announcerCurrentSrc = null;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 1.05;
+    src.connect(gain);
+    gain.connect(this.sfxGain);
+    src.onended = () => {
+      if (this.announcerCurrentSrc === src) {
+        this.announcerCurrentSrc = null;
+      }
+    };
+    this.announcerCurrentSrc = src;
+    src.start();
+  }
+
   announce(text: string): void {
     this.init();
-    // Dramatic synth sting + Web Speech API arena voice
+    if (this.sfxVol <= 0.01) return;
+    const key = SoundEngine.mapAnnouncementKey(text);
+    if (key) {
+      const cached = this.announcerBuffers.get(key);
+      if (cached) {
+        this.playAnnouncerBuffer(cached);
+        return;
+      }
+      // If still decoding on very first call, fetch/decode and play right away
+      const ctx = this.ctx;
+      if (ctx) {
+        fetch(ANNOUNCER_FILES[key])
+          .then((res) => (res.ok ? res.arrayBuffer() : null))
+          .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+          .then((decoded) => {
+            if (decoded) {
+              this.announcerBuffers.set(key, decoded);
+              this.playAnnouncerBuffer(decoded);
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+    }
     this.playTone(220, 440, 0.15, 'sawtooth', 0.16);
-    if ('speechSynthesis' in window && this.sfxVol > 0.05) {
+    if ('speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
         const utt = new SpeechSynthesisUtterance(text);

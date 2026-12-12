@@ -705,17 +705,17 @@ export class GameWorld {
 
       if (!this.firstBloodDone) {
         this.firstBloodDone = true;
-        this.showAnnouncement('FIRST BLOOD!');
+        this.showAnnouncement('FIRST SCRAP!');
       } else if (this.player.multiKillCount === 2) {
-        this.showAnnouncement('DOUBLE KILL!');
+        this.showAnnouncement('TWIN WRECK!');
       } else if (this.player.multiKillCount === 3) {
-        this.showAnnouncement('MULTI KILL!');
+        this.showAnnouncement('TRIPLE SHRED!');
       } else if (this.player.multiKillCount === 4) {
-        this.showAnnouncement('MEGA KILL!');
+        this.showAnnouncement('SLAGSTORM!');
       } else if (this.player.multiKillCount >= 5) {
-        this.showAnnouncement('MONSTER KILL!');
+        this.showAnnouncement('CARNAGE!');
       } else if (this.player.killStreak === 10) {
-        this.showAnnouncement('GODLIKE!');
+        this.showAnnouncement('APEX OVERLORD!');
       }
 
       this.hitMarkerKind = 2;
@@ -909,6 +909,9 @@ export class GameWorld {
           this.hitMarkerKind = res.killedEnemy ? 2 : 1;
           this.hitMarkerTimer = 0.2;
           if (!res.killedEnemy) soundEngine.playHitMarker(false);
+          if (res.headshot && this.player.multiKillCount < 2) {
+            this.showAnnouncement('SKULLCRACK!');
+          }
         }
       } else if (wId === 'singularity') {
         this.projectiles.spawnProjectile('singularity', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(14), dmgMult, p.augments.splashRadiusMult);
