@@ -115,7 +115,7 @@ export class WeaponViewmodel {
   private loadWeaponsModel(): void {
     const loader = new GLTFLoader();
     loader.load(
-      './models/weapons.glb?v=20261213_2',
+      './models/weapons.glb?v=20261213_3',
       (gltf) => {
         const root = gltf.scene;
         const ids: WeaponId[] = ['hydra', 'shredder', 'prism', 'cleaver', 'sludge', 'railgun', 'singularity'];
@@ -123,7 +123,7 @@ export class WeaponViewmodel {
           const node = root.getObjectByName(`weapon_${id}`);
           if (node) {
             node.position.set(0.11, 0.03, 0.05);
-            node.rotation.set(0.02, 0.1, 0);
+            node.rotation.set(0.02, Math.PI + 0.1, 0);
             node.scale.setScalar(0.84);
             node.visible = false;
             node.traverse((child) => {
@@ -290,11 +290,11 @@ export class WeaponViewmodel {
       }
       if (this.hydraBarrelSlide) {
         const shudder = hydraChambered > 0 ? Math.sin(this.bobPhase * 12) * 0.004 : 0;
-        this.hydraBarrelSlide.position.z = -0.30 + this.mechPulse * 0.055 + shudder;
+        this.hydraBarrelSlide.position.z = -this.mechPulse * 0.055 + shudder;
       }
     } else if (this.currentWeapon === 'shredder') {
       if (this.shredderSlide) {
-        this.shredderSlide.position.z = -0.28 + this.mechPulse * 0.06;
+        this.shredderSlide.position.z = -this.mechPulse * 0.06;
       }
       if (this.shredderDrum) {
         this.shredderDrum.rotation.x = THREE.MathUtils.lerp(this.shredderDrum.rotation.x, this.shredderDrumAngle, Math.min(1, dt * 14));
@@ -318,7 +318,7 @@ export class WeaponViewmodel {
         this.cleaverHopper.rotation.y += dt * (1.2 + this.mechPulse * 10);
       }
       if (this.cleaverRailSlide) {
-        this.cleaverRailSlide.position.z = -0.25 + this.mechPulse * 0.045;
+        this.cleaverRailSlide.position.z = -this.mechPulse * 0.045;
       }
     } else if (this.currentWeapon === 'sludge') {
       if (this.sludgeTank) {
@@ -326,11 +326,11 @@ export class WeaponViewmodel {
         this.sludgeTank.scale.set(sw, sw, 1);
       }
       if (this.sludgeNozzle) {
-        this.sludgeNozzle.position.z = -0.31 + this.mechPulse * 0.055;
+        this.sludgeNozzle.position.z = -this.mechPulse * 0.055;
       }
     } else if (this.currentWeapon === 'railgun') {
       if (this.railSlide) {
-        this.railSlide.position.z = -0.38 + this.mechPulse * 0.07;
+        this.railSlide.position.z = -this.mechPulse * 0.07;
       }
       if (this.railCore) {
         this.railCore.scale.setScalar(1 + this.mechPulse * 0.35);
