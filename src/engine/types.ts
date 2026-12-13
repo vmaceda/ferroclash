@@ -79,7 +79,10 @@ export type ArenaPropKind =
   | 'catwalk_gantry'
   | 'pipes_cluster'
   | 'wall_sconce'
-  | 'powerup_pod';
+  | 'powerup_pod'
+  | 'energy_pylon'
+  | 'bridge_truss'
+  | 'bunker_barricade';
 
 export interface ArenaProp {
   kind: ArenaPropKind;

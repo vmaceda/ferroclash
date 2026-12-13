@@ -314,7 +314,7 @@ export class GameWorld {
   private loadArenaKit(): void {
     const loader = new GLTFLoader();
     loader.load(
-      './models/arena_kit.glb?v=20261210_2',
+      './models/arena_kit.glb?v=20261213_1',
       (gltf) => {
         const names = [
           'arena_brutalist_arch',
@@ -326,6 +326,9 @@ export class GameWorld {
           'arena_pipes_cluster',
           'arena_powerup_pod',
           'arena_wall_sconce',
+          'arena_energy_pylon',
+          'arena_bridge_truss',
+          'arena_bunker_barricade',
         ];
         for (const n of names) {
           const node = gltf.scene.getObjectByName(n);
@@ -495,6 +498,12 @@ export class GameWorld {
         l.position.copy(prop.position).add(new THREE.Vector3(0, -0.2, 0));
         this.kitPropsGroup.add(l);
         this.flickerLights.push({ light: l, base: 3.8, phase: Math.random() * 6.28 });
+        pointLightBudget--;
+      } else if (prop.kind === 'energy_pylon' && pointLightBudget > 0) {
+        const l = new THREE.PointLight(0x00e5ff, 3.2, 14);
+        l.position.copy(prop.position).add(new THREE.Vector3(0, 3.0, 0));
+        this.kitPropsGroup.add(l);
+        this.flickerLights.push({ light: l, base: 3.2, phase: Math.random() * 6.28 });
         pointLightBudget--;
       }
     }
