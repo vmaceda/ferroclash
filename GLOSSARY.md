@@ -27,3 +27,15 @@ _Avoid_: Launch path, pad clearance
 **Playability Invariant**:
 A mandatory structural or navigation rule (clear **Jump Arc Corridors**, unobstructed spawns/pickups/flags, and full waypoint-graph reachability) that every generated **Arena** must satisfy before play.
 _Avoid_: Sanity check, level validation
+
+**Audio Bus**:
+A dedicated mixing channel (**Music**, **SFX**, or **Announcer**) with independent gain control and priority ducking.
+_Avoid_: Sound channel, volume group
+
+**Taunt**:
+A character-voiced combat quip triggered on kills, flag captures, or manual player input using a randomly assigned non-announcer voice profile.
+_Avoid_: Voice line, bark
+
+**Weapon Rig**:
+A first-person weapon model whose named sub-parts animate in sync with firing, recoil, and reload mechanics.
+_Avoid_: Viewmodel mesh, gun prefab

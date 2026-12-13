@@ -109,6 +109,32 @@ const ANNOUNCER_FILES: Record<AnnouncerKey, string> = {
   blue_scores: './audio/announcer/blue_scores.ogg?v=20261212_1',
 };
 
+export type TauntVoice = 'optimus' | 'cartman' | 'spongebob';
+
+const TAUNT_FILES: Record<TauntVoice, string[]> = {
+  optimus: [
+    './audio/taunts/optimus_1.ogg?v=20261213_1',
+    './audio/taunts/optimus_2.ogg?v=20261213_1',
+    './audio/taunts/optimus_3.ogg?v=20261213_1',
+    './audio/taunts/optimus_4.ogg?v=20261213_1',
+    './audio/taunts/optimus_5.ogg?v=20261213_1',
+  ],
+  cartman: [
+    './audio/taunts/cartman_1.ogg?v=20261213_1',
+    './audio/taunts/cartman_2.ogg?v=20261213_1',
+    './audio/taunts/cartman_3.ogg?v=20261213_1',
+    './audio/taunts/cartman_4.ogg?v=20261213_1',
+    './audio/taunts/cartman_5.ogg?v=20261213_1',
+  ],
+  spongebob: [
+    './audio/taunts/spongebob_1.ogg?v=20261213_1',
+    './audio/taunts/spongebob_2.ogg?v=20261213_1',
+    './audio/taunts/spongebob_3.ogg?v=20261213_1',
+    './audio/taunts/spongebob_4.ogg?v=20261213_1',
+    './audio/taunts/spongebob_5.ogg?v=20261213_1',
+  ],
+};
+
 interface TravelVoice {
   src: AudioBufferSourceNode;
   panner: PannerNode;
@@ -125,14 +151,20 @@ const STAGE_TRACKS = [
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private sfxGain: GainNode | null = null;
+  private announcerGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private sfxBuffers = new Map<SfxKey, AudioBuffer>();
   private announcerBuffers = new Map<AnnouncerKey, AudioBuffer>();
+  private tauntBuffers = new Map<string, AudioBuffer>();
   private announcerCurrentSrc: AudioBufferSourceNode | null = null;
+  private tauntCurrentSrc: AudioBufferSourceNode | null = null;
+  private lastTauntTime = 0;
+  private lastTauntUrl = '';
+  private duckCount = 0;
   private sfxPreloadStarted = false;
   private travelVoices = new Map<number, TravelVoice>();
-  private sfxVol = 0.7;
-  private musicVol = 0.35;
+  private sfxVol = 0.42;
+  private musicVol = 0.75;
   private musicTimer: number | null = null;
   private musicStep = 0;
   private menuAudio: HTMLAudioElement | null = null;
@@ -150,6 +182,9 @@ class SoundEngine {
       this.sfxGain = this.ctx.createGain();
       this.sfxGain.gain.value = this.sfxVol;
       this.sfxGain.connect(this.ctx.destination);
+      this.announcerGain = this.ctx.createGain();
+      this.announcerGain.gain.value = 1.0;
+      this.announcerGain.connect(this.ctx.destination);
       this.createNoiseBuffer();
       this.preloadSfx();
     }
@@ -180,20 +215,36 @@ class SoundEngine {
         })
         .catch(() => {});
     }
+    for (const urls of Object.values(TAUNT_FILES)) {
+      for (const url of urls) {
+        fetch(url)
+          .then((res) => (res.ok ? res.arrayBuffer() : null))
+          .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+          .then((decoded) => {
+            if (decoded) this.tauntBuffers.set(url, decoded);
+          })
+          .catch(() => {});
+      }
+    }
+  }
+
+  private applyMixLevels(): void {
+    const duckFactor = this.duckCount > 0 ? 0.62 : 1.0;
+    if (this.sfxGain) {
+      this.sfxGain.gain.value = this.sfxVol * duckFactor;
+    }
+    if (this.menuAudio) {
+      this.menuAudio.volume = this.musicVol * duckFactor;
+    }
+    if (this.stageAudio) {
+      this.stageAudio.volume = this.musicVol * duckFactor;
+    }
   }
 
   setVolumes(sfx: number, music: number): void {
     this.sfxVol = Math.max(0, Math.min(1, sfx));
     this.musicVol = Math.max(0, Math.min(1, music));
-    if (this.sfxGain) {
-      this.sfxGain.gain.value = this.sfxVol;
-    }
-    if (this.menuAudio) {
-      this.menuAudio.volume = this.musicVol;
-    }
-    if (this.stageAudio) {
-      this.stageAudio.volume = this.musicVol;
-    }
+    this.applyMixLevels();
   }
 
   private ensureMenuAudio(): HTMLAudioElement {
@@ -729,7 +780,7 @@ class SoundEngine {
   }
 
   private playAnnouncerBuffer(buf: AudioBuffer): void {
-    if (!this.ctx || !this.sfxGain || this.sfxVol <= 0.01) return;
+    if (!this.ctx || !this.announcerGain) return;
     if (this.announcerCurrentSrc) {
       try {
         this.announcerCurrentSrc.stop();
@@ -738,19 +789,71 @@ class SoundEngine {
         // Ignore already stopped
       }
       this.announcerCurrentSrc = null;
+      this.duckCount = Math.max(0, this.duckCount - 1);
     }
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const gain = this.ctx.createGain();
     gain.gain.value = 1.05;
     src.connect(gain);
-    gain.connect(this.sfxGain);
+    gain.connect(this.announcerGain);
+    this.duckCount++;
+    this.applyMixLevels();
     src.onended = () => {
       if (this.announcerCurrentSrc === src) {
         this.announcerCurrentSrc = null;
       }
+      this.duckCount = Math.max(0, this.duckCount - 1);
+      this.applyMixLevels();
     };
     this.announcerCurrentSrc = src;
+    src.start();
+  }
+
+  playTaunt(voice?: TauntVoice, bypassCooldown = false): void {
+    this.init();
+    if (!this.ctx || !this.announcerGain) return;
+    if (this.announcerCurrentSrc) return; // Announcer has priority
+    const now = performance.now();
+    if (!bypassCooldown && now - this.lastTauntTime < 6500) return;
+
+    const voices: TauntVoice[] = ['optimus', 'cartman', 'spongebob'];
+    const chosenVoice = voice ?? voices[Math.floor(Math.random() * voices.length)];
+    const pool = TAUNT_FILES[chosenVoice];
+    const candidates = pool.filter((u) => u !== this.lastTauntUrl);
+    const url = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
+    const buf = this.tauntBuffers.get(url);
+    if (!buf) return;
+
+    if (this.tauntCurrentSrc) {
+      try {
+        this.tauntCurrentSrc.stop();
+        this.tauntCurrentSrc.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.tauntCurrentSrc = null;
+      this.duckCount = Math.max(0, this.duckCount - 1);
+    }
+
+    this.lastTauntTime = now;
+    this.lastTauntUrl = url;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0.88;
+    src.connect(gain);
+    gain.connect(this.announcerGain);
+    this.duckCount++;
+    this.applyMixLevels();
+    src.onended = () => {
+      if (this.tauntCurrentSrc === src) {
+        this.tauntCurrentSrc = null;
+      }
+      this.duckCount = Math.max(0, this.duckCount - 1);
+      this.applyMixLevels();
+    };
+    this.tauntCurrentSrc = src;
     src.start();
   }
 

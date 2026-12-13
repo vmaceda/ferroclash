@@ -4,7 +4,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { soundEngine } from '../engine/audio';
+import { soundEngine, TauntVoice } from '../engine/audio';
 import { InputManager, InputState } from '../engine/input';
 import { raycastBlocks } from '../engine/physics';
 import {
@@ -234,7 +234,21 @@ export class GameWorld {
     this.applyQuality();
   }
 
+  private playerTauntVoice: TauntVoice = 'optimus';
+  private botTauntVoices = new Map<string, TauntVoice>();
+
+  private pickRandomTauntVoice(): TauntVoice {
+    const voices: TauntVoice[] = ['optimus', 'cartman', 'spongebob'];
+    return voices[Math.floor(Math.random() * voices.length)];
+  }
+
+  public triggerPlayerTaunt(): void {
+    soundEngine.playTaunt(this.playerTauntVoice, true);
+  }
+
   startMatch(mode: GameModeType, seed: string, stage = 1): void {
+    this.playerTauntVoice = this.pickRandomTauntVoice();
+    this.botTauntVoices.clear();
     this.mode = mode;
     this.seed = seed;
     this.stage = stage;
@@ -730,8 +744,19 @@ export class GameWorld {
       this.hitMarkerKind = 2;
       this.hitMarkerTimer = 0.25;
       soundEngine.playHitMarker(true);
+      if (this.player.multiKillCount < 2 && Math.random() < 0.45) {
+        soundEngine.playTaunt(this.playerTauntVoice);
+      }
     } else if (killerBot && victimId !== killerId) {
       killerBot.kills++;
+      if (victimId === 'player' || Math.random() < 0.3) {
+        let bv = this.botTauntVoices.get(killerBot.id);
+        if (!bv) {
+          bv = this.pickRandomTauntVoice();
+          this.botTauntVoices.set(killerBot.id, bv);
+        }
+        soundEngine.playTaunt(bv);
+      }
     }
 
     if (this.mode === 'deathmatch') {

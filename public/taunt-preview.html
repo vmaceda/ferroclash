@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FERROCLASH — Character Taunts Preview (Voicebox)</title>
+  <style>
+    :root { --bg:#0b0e14; --panel:#131924; --border:#263144; --text:#e2e8f0; --muted:#94a3b8; }
+    * { box-sizing: border-box; }
+    body { margin:0; padding:28px 24px 60px; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:radial-gradient(circle at top,#1b1730 0%,var(--bg) 60%); color:var(--text); }
+    header { max-width:1200px; margin:0 auto 28px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; border-bottom:2px solid var(--border); padding-bottom:16px; }
+    h1 { margin:0; font-size:1.8rem; letter-spacing:0.08em; text-transform:uppercase; color:#38bdf8; }
+    .subtitle { color:var(--muted); font-size:0.92rem; margin-top:4px; }
+    .grid { max-width:1200px; margin:0 auto; display:grid; grid-template-columns:repeat(auto-fit,minmax(360px,1fr)); gap:18px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-top:4px solid var(--accent,#38bdf8); border-radius:8px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+    .card-title { font-weight:800; font-size:1.08rem; letter-spacing:0.06em; text-transform:uppercase; color:var(--accent,#38bdf8); }
+    .clip-row { background:rgba(15,23,42,0.7); border:1px solid #1e293b; border-radius:6px; padding:10px; display:flex; flex-direction:column; gap:6px; }
+    .clip-meta { display:flex; justify-content:space-between; align-items:center; font-size:0.85rem; }
+    .clip-file { font-size:0.72rem; color:var(--muted); font-family:ui-monospace,monospace; }
+    audio { width:100%; height:34px; filter:invert(0.92) hue-rotate(180deg); }
+    .btn { background:#1e293b; color:#f8fafc; border:1px solid #334155; border-radius:5px; padding:7px 14px; font-size:0.8rem; font-weight:700; cursor:pointer; text-transform:uppercase; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Ferroclash — Character Taunts Preview</h1>
+      <div class="subtitle">Generated via <strong>Voicebox MCP</strong> using <code>Optimus Prime</code>, <code>Eric Cartman</code>, and <code>SpongeBob</code> (excluding <code>Unreal</code>).</div>
+    </div>
+    <button class="btn" id="btn-stop-all">Stop All</button>
+  </header>
+  <main class="grid" id="grid"></main>
+  <script>
+    const GROUPS = [
+      {
+        title: 'Optimus Prime',
+        accent: '#3b82f6',
+        clips: [
+          { label: 'Champions, move out! Scrap these bots!', file: 'optimus_1.ogg' },
+          { label: 'Victory belongs to the strongest in the arena!', file: 'optimus_2.ogg' },
+          { label: 'Stand your ground, or fall in the forge!', file: 'optimus_3.ogg' },
+          { label: 'You are no match for tempered arena steel!', file: 'optimus_4.ogg' },
+          { label: 'Strike hard! Leave nothing standing!', file: 'optimus_5.ogg' },
+        ]
+      },
+      {
+        title: 'Eric Cartman',
+        accent: '#ef4444',
+        clips: [
+          { label: 'Respect my authoritah!', file: 'cartman_1.ogg' },
+          { label: "Screw you guys, I'm taking the frag!", file: 'cartman_2.ogg' },
+          { label: 'Haha! You just got totally wrecked, hippie!', file: 'cartman_3.ogg' },
+          { label: 'Noob! Eat my rocket launcher!', file: 'cartman_4.ogg' },
+          { label: "I'm not fat, I'm big-armored!", file: 'cartman_5.ogg' },
+        ]
+      },
+      {
+        title: 'SpongeBob',
+        accent: '#facc15',
+        clips: [
+          { label: "I'm ready! I'm ready! Boom!", file: 'spongebob_1.ogg' },
+          { label: 'Best frag ever! Ha ha ha!', file: 'spongebob_2.ogg' },
+          { label: 'Order up! One hot rocket sandwich!', file: 'spongebob_3.ogg' },
+          { label: 'Who lives in a lava pit under the sea? You do!', file: 'spongebob_4.ogg' },
+          { label: 'Gary, did you see that shot?', file: 'spongebob_5.ogg' },
+        ]
+      }
+    ];
+    const grid = document.getElementById('grid');
+    const allAudio = [];
+    document.getElementById('btn-stop-all').addEventListener('click', () => {
+      for (const a of allAudio) { a.pause(); a.currentTime = 0; }
+    });
+    for (const g of GROUPS) {
+      const card = document.createElement('section');
+      card.className = 'card';
+      card.style.setProperty('--accent', g.accent);
+      card.innerHTML = `<div class="card-title">${g.title}</div>`;
+      for (const c of g.clips) {
+        const row = document.createElement('div');
+        row.className = 'clip-row';
+        row.innerHTML = `<div class="clip-meta"><strong>${c.label}</strong><span class="clip-file">${c.file}</span></div>`;
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'metadata';
+        audio.src = `./audio/taunts/${c.file}`;
+        audio.addEventListener('play', () => { for (const o of allAudio) if (o !== audio && !o.paused) o.pause(); });
+        allAudio.push(audio);
+        row.appendChild(audio);
+        card.appendChild(row);
+      }
+      grid.appendChild(card);
+    }
+  </script>
+</body>
+</html>

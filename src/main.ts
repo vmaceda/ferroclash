@@ -17,8 +17,8 @@ const settings: GameSettings = {
   mobileAutoFire: true,
   aimAssistStrength: 0.85,
   lookAssistStrength: 0.75,
-  sfxVolume: 0.7,
-  musicVolume: 0.35,
+  sfxVolume: 0.42,
+  musicVolume: 0.75,
 };
 
 const buildLabel = `BUILD #${__BUILD_NUMBER__} • ${__BUILD_SHA__}`;
@@ -348,7 +348,13 @@ endOverlay.querySelector('#btn-end-menu')!.addEventListener('click', () => {
   world.initMenuShowcase(selectedMode, currentSeed);
 });
 
-// Click canvas to re-acquire pointer lock during combat
+// Click canvas to re-acquire pointer lock during combat; press T for random character taunt
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyT' && !e.repeat && inGame && !world.paused && !world.matchOver && !world.stageCleared) {
+    world.triggerPlayerTaunt();
+  }
+});
+
 world.renderer.domElement.addEventListener('click', () => {
   if (inGame && !world.paused && !world.matchOver && !world.stageCleared) {
     world.input.requestPointerLock();
