@@ -17,7 +17,7 @@ function ensureEnemiesLoaded(): void {
   enemyLoadStarted = true;
   const loader = new GLTFLoader();
   loader.load(
-    './models/enemies.glb?v=20261214_1',
+    './models/enemies.glb?v=20261210_3',
     (gltf) => {
       for (const clip of gltf.animations) {
         if (clip.name) {
