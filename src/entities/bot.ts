@@ -2,13 +2,215 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { moveAndSlide, raycastBlocks } from '../engine/physics';
-import { AABB, JumpPad, Team, Waypoint } from '../engine/types';
+import { AABB, JumpPad, QualityTier, Team, Waypoint } from '../engine/types';
 import { ArchetypeId, getArchetypeTexture } from '../procgen/sprites';
 
 export type BotAnimState = 'idle' | 'run' | 'attack' | 'hit' | 'death';
 
 const enemyTemplates = new Map<ArchetypeId, THREE.Object3D>();
 const enemyClips = new Map<string, THREE.AnimationClip>();
+const enemyPbrMaterials = new Map<ArchetypeId, THREE.MeshStandardMaterial>();
+const enemyTextureLoader = new THREE.TextureLoader();
+
+const enemyPomUniforms = {
+  uPomStrength: { value: 0.011 },
+  uPomSteps: { value: 8.0 },
+};
+
+export function setEnemyQualityTier(quality: QualityTier): void {
+  if (quality === 'low') {
+    enemyPomUniforms.uPomStrength.value = 0.0;
+    enemyPomUniforms.uPomSteps.value = 1.0;
+  } else if (quality === 'high') {
+    enemyPomUniforms.uPomStrength.value = 0.016;
+    enemyPomUniforms.uPomSteps.value = 14.0;
+  } else {
+    enemyPomUniforms.uPomStrength.value = 0.011;
+    enemyPomUniforms.uPomSteps.value = 8.0;
+  }
+}
+
+function loadEnemyMap(path: string, srgb: boolean): THREE.Texture {
+  const tex = enemyTextureLoader.load(path);
+  tex.flipY = false;
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function getEnemyPbrMaterial(id: ArchetypeId): THREE.MeshStandardMaterial {
+  const cached = enemyPbrMaterials.get(id);
+  if (cached) return cached;
+
+  const base = `./textures/enemies/${id}`;
+  const v = '?v=20261214_1';
+  const albedo = loadEnemyMap(`${base}/albedo.png${v}`, true);
+  const normal = loadEnemyMap(`${base}/normal.png${v}`, false);
+  const orm = loadEnemyMap(`${base}/orm.png${v}`, false);
+  orm.channel = 0;
+  const depth = loadEnemyMap(`${base}/depth.png${v}`, false);
+  const emissive = loadEnemyMap(`${base}/emissive.png${v}`, true);
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: albedo,
+    normalMap: normal,
+    normalScale: new THREE.Vector2(1.0, -1.0),
+    roughnessMap: orm,
+    metalnessMap: orm,
+    aoMap: orm,
+    aoMapIntensity: 0.75,
+    roughness: 1.0,
+    metalness: 1.0,
+    emissiveMap: emissive,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 1.65,
+  });
+
+  mat.customProgramCacheKey = () => 'ferroclash-enemy-pom-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uDepthMap = { value: depth };
+    shader.uniforms.uPomStrength = enemyPomUniforms.uPomStrength;
+    shader.uniforms.uPomSteps = enemyPomUniforms.uPomSteps;
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <normalmap_pars_fragment>',
+        `#include <normalmap_pars_fragment>
+        uniform sampler2D uDepthMap;
+        uniform float uPomStrength;
+        uniform float uPomSteps;
+        vec2 fcComputePomUv(vec2 baseUv, vec3 viewPos, vec3 surfNormal) {
+          if (uPomStrength <= 0.0001) return baseUv;
+          #if ! defined( USE_TANGENT ) && defined( USE_NORMALMAP_TANGENTSPACE )
+            mat3 tbnPom = getTangentFrame(viewPos, surfNormal, baseUv);
+          #else
+            vec3 q0 = dFdx(viewPos);
+            vec3 q1 = dFdy(viewPos);
+            vec2 st0 = dFdx(baseUv);
+            vec2 st1 = dFdy(baseUv);
+            vec3 q1perp = cross(q1, surfNormal);
+            vec3 q0perp = cross(surfNormal, q0);
+            vec3 tPom = q1perp * st0.x + q0perp * st1.x;
+            vec3 bPom = q1perp * st0.y + q0perp * st1.y;
+            float detPom = max(dot(tPom, tPom), dot(bPom, bPom));
+            float scalePom = (detPom == 0.0) ? 0.0 : inversesqrt(detPom);
+            mat3 tbnPom = mat3(tPom * scalePom, bPom * scalePom, surfNormal);
+          #endif
+          vec3 V = normalize(-viewPos);
+          vec3 viewTS = vec3(dot(V, tbnPom[0]), dot(V, tbnPom[1]), abs(dot(V, tbnPom[2])));
+          float steps = clamp(uPomSteps, 1.0, 16.0);
+          float layerDepth = 1.0 / steps;
+          float curLayerDepth = 0.0;
+          vec2 P = (viewTS.xy / max(viewTS.z, 0.35)) * uPomStrength;
+          vec2 dUV = P / steps;
+          vec2 curUV = baseUv;
+          float mapDepth = 1.0 - texture2D(uDepthMap, curUV).r;
+          for (int i = 0; i < 16; i++) {
+            if (float(i) >= steps || curLayerDepth >= mapDepth) break;
+            curUV -= dUV;
+            mapDepth = 1.0 - texture2D(uDepthMap, curUV).r;
+            curLayerDepth += layerDepth;
+          }
+          vec2 prevUV = curUV + dUV;
+          float afterD = mapDepth - curLayerDepth;
+          float beforeD = (1.0 - texture2D(uDepthMap, prevUV).r) - curLayerDepth + layerDepth;
+          float weight = clamp(afterD / (afterD - beforeD + 1e-5), 0.0, 1.0);
+          vec2 finalUV = mix(curUV, prevUV, weight);
+          vec2 uvOffset = clamp(finalUV - baseUv, vec2(-0.0065), vec2(0.0065));
+          return baseUv + uvOffset;
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef FLAT_SHADED
+          vec3 fcPomNormal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+        #else
+          vec3 fcPomNormal = normalize(vNormal);
+          #ifdef DOUBLE_SIDED
+            fcPomNormal *= (gl_FrontFacing ? 1.0 : -1.0);
+          #endif
+        #endif
+        vec2 pomUv = fcComputePomUv(vMapUv, -vViewPosition, fcPomNormal);
+        #ifdef USE_MAP
+          vec4 sampledDiffuseColor = texture2D(map, pomUv);
+          #ifdef DECODE_VIDEO_TEXTURE
+            sampledDiffuseColor = sRGBTransferEOTF(sampledDiffuseColor);
+          #endif
+          diffuseColor *= sampledDiffuseColor;
+        #endif`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float roughnessFactor = roughness;
+        #ifdef USE_ROUGHNESSMAP
+          vec4 texelRoughness = texture2D(roughnessMap, pomUv);
+          roughnessFactor *= texelRoughness.g;
+        #endif`
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `float metalnessFactor = metalness;
+        #ifdef USE_METALNESSMAP
+          vec4 texelMetalness = texture2D(metalnessMap, pomUv);
+          metalnessFactor *= texelMetalness.b;
+        #endif`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#ifdef USE_NORMALMAP_OBJECTSPACE
+          normal = texture2D(normalMap, pomUv).xyz * 2.0 - 1.0;
+          #ifdef FLIP_SIDED
+            normal = -normal;
+          #endif
+          #ifdef DOUBLE_SIDED
+            normal = normal * faceDirection;
+          #endif
+          normal = normalize(normalMatrix * normal);
+        #elif defined( USE_NORMALMAP_TANGENTSPACE )
+          vec3 mapN = texture2D(normalMap, pomUv).xyz * 2.0 - 1.0;
+          mapN.xy *= normalScale;
+          normal = normalize(tbn * mapN);
+        #elif defined( USE_BUMPMAP )
+          normal = perturbNormalArb(-vViewPosition, normal, dHdxy_fwd(), faceDirection);
+        #endif`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#ifdef USE_EMISSIVEMAP
+          vec4 emissiveColor = texture2D(emissiveMap, pomUv);
+          #ifdef DECODE_VIDEO_TEXTURE_EMISSIVE
+            emissiveColor = sRGBTransferEOTF(emissiveColor);
+          #endif
+          totalEmissiveRadiance *= emissiveColor.rgb;
+        #endif`
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#ifdef USE_AOMAP
+          float ambientOcclusion = (texture2D(aoMap, pomUv).r - 1.0) * aoMapIntensity + 1.0;
+          reflectedLight.indirectDiffuse *= ambientOcclusion;
+          #if defined( USE_CLEARCOAT )
+            clearcoatSpecularIndirect *= ambientOcclusion;
+          #endif
+          #if defined( USE_SHEEN )
+            sheenSpecularIndirect *= ambientOcclusion;
+          #endif
+          #if defined( USE_ENVMAP ) && defined( STANDARD )
+            float dotNV = saturate(dot(geometryNormal, geometryViewDir));
+            reflectedLight.indirectSpecular *= computeSpecularOcclusion(dotNV, ambientOcclusion, material.roughness);
+          #endif
+        #endif`
+      );
+  };
+
+  enemyPbrMaterials.set(id, mat);
+  return mat;
+}
+
 let enemyLoadStarted = false;
 const pendingBots = new Set<BotEntity>();
 
@@ -17,7 +219,7 @@ function ensureEnemiesLoaded(): void {
   enemyLoadStarted = true;
   const loader = new GLTFLoader();
   loader.load(
-    './models/enemies.glb?v=20261210_3',
+    './models/enemies.glb?v=20261214_4',
     (gltf) => {
       for (const clip of gltf.animations) {
         if (clip.name) {
@@ -36,6 +238,16 @@ function ensureEnemiesLoaded(): void {
       for (const id of ids) {
         const node = gltf.scene.getObjectByName(`enemy_${id}`);
         if (node) {
+          const mat = getEnemyPbrMaterial(id);
+          node.traverse((child) => {
+            if ((child as THREE.Mesh).isMesh) {
+              const m = child as THREE.Mesh;
+              m.material = mat;
+              m.frustumCulled = false;
+              m.castShadow = true;
+              m.receiveShadow = true;
+            }
+          });
           enemyTemplates.set(id, node);
         }
       }
@@ -150,6 +362,11 @@ export class BotEntity {
     const tpl = enemyTemplates.get(this.archetype);
     if (!tpl) return false;
     const clone = SkeletonUtils.clone(tpl);
+    clone.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        child.frustumCulled = false;
+      }
+    });
     clone.visible = this.alive || this.deathCorpseTimer > 0;
     this.model3D = clone;
     this.sceneRef.add(clone);

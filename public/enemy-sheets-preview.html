@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FERROCLASH — Enemy Character Sheets, PBR &amp; Parallax Preview (Gate 1)</title>
+  <style>
+    :root {
+      --bg: #080b10;
+      --panel: #111622;
+      --panel2: #0d121c;
+      --border: #243044;
+      --accent: #ff5a1f;
+      --cyan: #22d3ee;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px 48px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #151e30 0%, var(--bg) 62%);
+      color: var(--text);
+    }
+    header {
+      max-width: 1400px;
+      margin: 0 auto 18px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 14px;
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 14px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.55rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.88rem;
+      margin-top: 4px;
+    }
+    .tabs {
+      max-width: 1400px;
+      margin: 0 auto 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .tab-btn {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-bottom: 3px solid transparent;
+      border-radius: 6px;
+      padding: 9px 14px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { background: #1a2234; }
+    .tab-btn.active {
+      background: #1a2335;
+      border-color: var(--accent);
+      border-bottom-color: var(--accent);
+      color: #fff;
+      box-shadow: 0 0 14px rgba(255, 90, 31, 0.25);
+    }
+    .main-grid {
+      max-width: 1400px;
+      margin: 0 auto 20px;
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 18px;
+    }
+    @media (max-width: 980px) {
+      .main-grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+    .card-title {
+      font-size: 0.92rem;
+      font-weight: 800;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .viewport-wrap {
+      position: relative;
+      background: #05070b;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      aspect-ratio: 1 / 1;
+      max-height: 540px;
+      width: 100%;
+    }
+    #pom-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    #pom-canvas:active { cursor: grabbing; }
+    .viewport-hint {
+      position: absolute;
+      bottom: 8px;
+      left: 10px;
+      background: rgba(8, 11, 16, 0.78);
+      border: 1px solid var(--border);
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 0.72rem;
+      color: var(--muted);
+      pointer-events: none;
+    }
+    .controls {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      padding: 12px;
+      border-radius: 6px;
+    }
+    .ctrl-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.78rem;
+    }
+    .ctrl-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    select, .btn {
+      background: #1a2234;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 5px;
+      padding: 6px 10px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn.on {
+      background: var(--accent);
+      color: #0b0e14;
+      border-color: transparent;
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .stat-box {
+      background: var(--panel2);
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .stat-k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-v { font-size: 0.92rem; font-weight: 700; margin-top: 2px; }
+    .desc { font-size: 0.86rem; line-height: 1.48; color: #cbd5e1; margin-bottom: 12px; }
+    .zone-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+    .zone-table th, .zone-table td {
+      text-align: left;
+      padding: 6px 8px;
+      border-bottom: 1px solid #1e293b;
+    }
+    .zone-table th { color: var(--muted); font-size: 0.7rem; text-transform: uppercase; }
+    .zone-badge {
+      display: inline-block;
+      font-family: ui-monospace, monospace;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #1e293b;
+      color: var(--cyan);
+      white-space: nowrap;
+    }
+    .gallery-wrap {
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+    .maps-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 1050px) {
+      .maps-grid { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+    }
+    .map-tile {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      cursor: zoom-in;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .map-tile:hover { transform: translateY(-2px); border-color: var(--cyan); }
+    .map-tile img {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      display: block;
+      object-fit: cover;
+      background: #05070b;
+    }
+    .map-cap {
+      padding: 8px 10px;
+      font-size: 0.76rem;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .map-cap strong { color: #f8fafc; letter-spacing: 0.04em; text-transform: uppercase; }
+    .map-cap span { color: var(--muted); font-size: 0.7rem; }
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 6, 10, 0.9);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      z-index: 999;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img {
+      max-width: 90vmin;
+      max-height: 82vh;
+      border: 2px solid var(--cyan);
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Ferroclash — Enemy Sheets, PBR &amp; Parallax Inspector</h1>
+      <div class="subtitle">Gate 1 Review: 6-Zone 1024&times;1024 UV Trim Atlas &bull; OpenGL Normal + ORM + Steep Parallax Depth &bull; Interactive WebGL2 Shader</div>
+    </div>
+    <div id="status-badge" style="font-size:0.78rem;color:#4ade80;font-weight:700;">READY</div>
+  </header>
+
+  <nav class="tabs" id="enemy-tabs"></nav>
+
+  <section class="main-grid">
+    <div class="card">
+      <div class="card-title">
+        <span>Interactive Steep Parallax Occlusion Mapping (WebGL2)</span>
+        <span id="pom-mode-label" style="font-size:0.74rem;color:#4ade80;">POM: ON</span>
+      </div>
+      <div class="viewport-wrap">
+        <canvas id="pom-canvas" width="768" height="768"></canvas>
+        <div class="viewport-hint">Drag inside viewport to tilt viewing angle &amp; inspect 3D parallax depth</div>
+      </div>
+      <div class="controls">
+        <div class="ctrl-item">
+          <div class="ctrl-row">
+            <label for="rng-depth">Parallax Depth</label>
+            <strong id="val-depth">0.055</strong>
+          </div>
+          <input id="rng-depth" type="range" min="0" max="0.12" step="0.005" value="0.055" />
+        </div>
+        <div class="ctrl-item">
+          <div class="ctrl-row">
+            <label for="rng-emissive">Emissive Boost</label>
+            <strong id="val-emissive">1.35x</strong>
+          </div>
+          <input id="rng-emissive" type="range" min="0" max="2.5" step="0.05" value="1.35" />
+        </div>
+        <div class="ctrl-item">
+          <label for="sel-zone">UV Zone Zoom</label>
+          <select id="sel-zone">
+            <option value="full">Full Atlas (0..1)</option>
+            <option value="zoneA">Zone A: Armor Plates &amp; Rivets</option>
+            <option value="zoneB">Zone B: Hazard / Team Livery</option>
+            <option value="zoneC">Zone C: Undersuit / Muscle / Grilles</option>
+            <option value="zoneD">Zone D: Emissive Visors &amp; Coils</option>
+            <option value="zoneE">Zone E: Weapon Steel &amp; Brass</option>
+            <option value="zoneF">Zone F: Pouches, Flanges &amp; Treads</option>
+          </select>
+        </div>
+        <div class="ctrl-item" style="justify-content:flex-end;gap:6px;flex-direction:row;align-items:flex-end;">
+          <button class="btn on" id="btn-pom">Parallax: ON</button>
+          <button class="btn on" id="btn-orbit">Orbit Light: ON</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span id="sheet-heading">Character Specification</span>
+        <span id="sheet-doc-link" style="font-size:0.74rem;color:#94a3b8;"></span>
+      </div>
+      <div class="stats-grid" id="stats-grid"></div>
+      <p class="desc" id="sheet-desc"></p>
+      <table class="zone-table">
+        <thead>
+          <tr><th>UV Zone</th><th>Assigned Components &amp; Micro-Detail</th></tr>
+        </thead>
+        <tbody id="zone-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="gallery-wrap card">
+    <div class="card-title">
+      <span>1024&times;1024 Texture Maps (Click any map to inspect full size)</span>
+      <span style="font-size:0.74rem;color:#94a3b8;">ORM Packing: R=AO &bull; G=Roughness &bull; B=Metallic</span>
+    </div>
+    <div class="maps-grid" id="maps-grid"></div>
+  </section>
+
+  <div class="lightbox" id="lightbox">
+    <img id="lightbox-img" alt="Zoomed texture map" />
+    <div id="lightbox-caption" style="font-size:0.9rem;font-weight:700;color:#e2e8f0;"></div>
+    <button class="btn" id="btn-close-lb">Close</button>
+  </div>
+
+  <script>
+    const ENEMIES = [
+      {
+        id: 'trooper',
+        name: 'Trooper / Grunt',
+        role: 'Armored Cyber-Soldier',
+        scale: '1.85m / 0.55m radius',
+        hp: '110 HP',
+        weapon: 'Plasma Carbine (Cyan Coil)',
+        doc: 'docs/enemies/trooper.md',
+        desc: 'Standard industrial infantry in weathered steel and cast-iron plates with hazard-yellow left shoulder & knee accents, glowing amber visor, twin respirator canisters, tactical leather pouches, and rear turbine power pack.',
+        zones: [
+          ['Zone A', 'Helmet dome, layered chest/back plates, thigh & shin greaves (V-seams, hex rivets, edge chips)'],
+          ['Zone B', 'Yellow/black hazard chevrons on pauldrons, chest trim & left knee with skull decal'],
+          ['Zone C', 'Ribbed ballistic dark under-suit weave & flexible joint seals'],
+          ['Zone D', 'Hex-mesh glowing amber visor (#ff991a) & cyan Plasma Carbine coil ribs'],
+          ['Zone E', 'Fluted gunmetal carbine barrel, oxidized brass vent ring & knurled grip'],
+          ['Zone F', 'Stitched leather belt pouches, brass buckles, pressure dial & boot treads'],
+        ]
+      },
+      {
+        id: 'shredder',
+        name: 'Shredder Fiend',
+        role: 'Biomechanical Rusher',
+        scale: '1.45m–1.95m / 0.55m radius',
+        hp: '85 HP',
+        weapon: 'Twin Forearm Hydraulic Chain-Blades',
+        doc: 'docs/enemies/shredder.md',
+        desc: 'Predatory hunched cyborg rusher fusing a pitted gunmetal ribcage over striated crimson synthetic muscle, 4 fiery back booster pipes, 4-eyed cyber-skull, digitigrade clawed legs, and dual molten-edged forearm chain-blades.',
+        zones: [
+          ['Zone A', 'Hunchback collar, ribcage slats, forearm housings & leg armor with battle gouges'],
+          ['Zone B', 'Heat-stressed dark iron warning trim with glowing ember crackle'],
+          ['Zone C', 'Bundled striated dark-crimson synthetic muscle fibers & hydraulic channels'],
+          ['Zone D', 'Quad orange-red optical eyes, molten chain-blade teeth & booster throats'],
+          ['Zone E', 'Heat-blued exhaust chimneys, fluted chain-blade bars & brass manifolds'],
+          ['Zone F', 'Bolted claw hinges, ankle actuators & scarred foot tread plates'],
+        ]
+      },
+      {
+        id: 'bastion',
+        name: 'Heavy Bastion',
+        role: 'Heavy Siege Exo-Suit',
+        scale: '2.25m–2.80m / 0.70m radius',
+        hp: '190 HP',
+        weapon: '6-Barrel Flak Cannon + Green Plasma Mortar',
+        doc: 'docs/enemies/bastion.md',
+        desc: 'Hulking heavy-siege exo-suit protected by a tubular steel roll-cage collar around a recessed amber visor, huge hazard-chevron pauldrons, twin rear exhaust chimneys, glowing green back core, Rotary Flak Cannon, and Plasma Mortar.',
+        zones: [
+          ['Zone A', 'Heavy sloped cast-iron chest slab, back hull, forearm cuffs & pillar legs'],
+          ['Zone B', 'Bold weathered yellow-black hazard chevrons on oversized pauldrons & left knee'],
+          ['Zone C', 'Thick industrial hydraulic accordion bellows & armored waist conduits'],
+          ['Zone D', 'Recessed amber visor (#ffa814) & vivid reactor green Plasma Mortar/back core'],
+          ['Zone E', 'Gunmetal rotary flak barrels, brass ammo belt shells & soot chimneys'],
+          ['Zone F', 'Heavy bolted hip/knee flanges, pressure gauge & 3-toed stomper treads'],
+        ]
+      },
+      {
+        id: 'wraith',
+        name: 'Hover Wraith',
+        role: 'Aerial Combat Drone',
+        scale: '2.20m hover / 0.55m radius',
+        hp: '95 HP',
+        weapon: 'Underslung Void Rail Beam Accelerator',
+        doc: 'docs/enemies/wraith.md',
+        desc: 'Floating cyber-drone with a swept gunmetal dorsal carapace, central glowing void-violet cyclops lens, glowing cyan side gill vents, 3 antigravity repulsor discs, 4 dangling pincer tendrils, and underslung Void Rail Beam.',
+        zones: [
+          ['Zone A', 'Layered gunmetal dorsal carapace, angular faceplate & repulsor cowlings'],
+          ['Zone B', 'Polished carbon-iron tactical panels with violet/cyan accent stripes'],
+          ['Zone C', 'Ventilated carbon radiator louvers & braided stabilizing cable tendrils'],
+          ['Zone D', 'Void-violet cyclops optic & rail coils (#a855f7) + cyan gill & repulsor rings'],
+          ['Zone E', 'Brushed titanium rail accelerator cheeks & heat-blued thruster nozzles'],
+          ['Zone F', 'Gimbal collar flanges, optical targeting bezels & pincer claw joints'],
+        ]
+      },
+      {
+        id: 'gladiator_red',
+        name: 'Gladiator — Red',
+        role: 'Crimson Heavy Champion',
+        scale: '1.95m / 0.55m radius',
+        hp: '110 HP',
+        weapon: 'Arena Shrapnel Shotgun + Wrist Blade',
+        doc: 'docs/enemies/gladiator.md',
+        desc: 'Arena Champion in battle-worn crimson chestplate and spiked Corinthian helmet with scorching red T-visor, asymmetric gold left pauldron ("07" stencil), quad-nozzle jump-dash pack, drum-fed shotgun, and wrist combat blade.',
+        zones: [
+          ['Zone A', 'Battle-worn iron helm shell, thigh armor, booster frame & knee spikes'],
+          ['Zone B', 'Chipped Arena Crimson (#b91c1c) + Gold contrast plating with stencil "07"'],
+          ['Zone C', 'Dark ribbed ballistic weave & leather forearm/thigh strapping'],
+          ['Zone D', 'Scorching red T-visor (#ff241a) & glowing amber jump-dash booster core'],
+          ['Zone E', 'Shotgun barrel, brass drum shells & honed titanium wrist blade'],
+          ['Zone F', 'Worn brown leather pouches, bolted knee hinges & combat boot treads'],
+        ]
+      },
+      {
+        id: 'gladiator_blue',
+        name: 'Gladiator — Blue',
+        role: 'Cobalt Agile Champion',
+        scale: '1.95m / 0.55m radius',
+        hp: '110 HP',
+        weapon: 'Arena Shrapnel Shotgun + Wrist Blade',
+        doc: 'docs/enemies/gladiator.md',
+        desc: 'Agile Arena Champion in anodized cobalt blue armor paired with brushed silver trim, electric cyan Corinthian T-visor, "07" stencil markings, quad jump-dash boosters, drum-fed shotgun, and wrist combat blade.',
+        zones: [
+          ['Zone A', 'Battle-worn steel helm shell, thigh plates & booster pack housing'],
+          ['Zone B', 'Anodized Cobalt Blue (#1d4ed8) + Brushed Silver panels with stencil "07"'],
+          ['Zone C', 'Cool slate ribbed ballistic fabric & flexible joint bellows'],
+          ['Zone D', 'Electric cyan Corinthian T-visor (#38bdf8) & amber booster core'],
+          ['Zone E', 'Shotgun barrel, brass drum shells & honed titanium wrist blade'],
+          ['Zone F', 'Stitched tactical pouches, bolted joint flanges & heavy boot treads'],
+        ]
+      },
+      {
+        id: 'gladiator_gold',
+        name: 'Gladiator — Gold',
+        role: 'Gold Apex Champion',
+        scale: '1.95m / 0.55m radius',
+        hp: '110 HP',
+        weapon: 'Arena Shrapnel Shotgun + Wrist Blade',
+        doc: 'docs/enemies/gladiator.md',
+        desc: 'Apex Arena Champion in forged champion gold armor with crimson contrast pauldron, radiant amber-gold T-visor, "07" insignia, quad jump-dash boosters, drum-fed shotgun, and wrist combat blade.',
+        zones: [
+          ['Zone A', 'Forged iron helm base, thigh armor, booster housing & knee spikes'],
+          ['Zone B', 'Forged Champion Gold (#d97706) + Crimson trim with stencil "07"'],
+          ['Zone C', 'Dark bronze-tinted ribbed ballistic under-suit weave'],
+          ['Zone D', 'Radiant amber-gold T-visor (#fde047) & cyan booster energy core'],
+          ['Zone E', 'Shotgun barrel, brass drum shells & honed titanium wrist blade'],
+          ['Zone F', 'Brown leather pouches, spiked joint flanges & combat boot treads'],
+        ]
+      }
+    ];
+
+    const ZONE_RECTS = {
+      full: [0, 0, 1, 1],
+      zoneA: [0.0, 0.0, 0.5, 0.5],
+      zoneB: [0.5, 0.0, 0.5, 0.25],
+      zoneC: [0.5, 0.25, 0.5, 0.25],
+      zoneD: [0.0, 0.5, 0.5, 0.25],
+      zoneE: [0.5, 0.5, 0.5, 0.25],
+      zoneF: [0.0, 0.75, 1.0, 0.25],
+    };
+
+    const MAP_META = [
+      { key: 'albedo', title: 'Albedo Map', desc: 'sRGB Base Color + Crevice Wear' },
+      { key: 'normal', title: 'Normal Map', desc: 'OpenGL +Y Tangent-Space Normals' },
+      { key: 'orm', title: 'ORM Packed', desc: 'R: AO • G: Roughness • B: Metallic' },
+      { key: 'depth', title: 'Depth / Parallax', desc: '0=Recessed Seam • 255=Raised Stud' },
+      { key: 'emissive', title: 'Emissive Map', desc: 'Self-Illuminated Visors & Coils' },
+    ];
+
+    let activeEnemy = ENEMIES[0];
+    let pomEnabled = true;
+    let orbitLight = true;
+    let depthScale = 0.055;
+    let emissiveBoost = 1.35;
+    let zoneKey = 'full';
+    let tiltX = 0.35;
+    let tiltY = -0.25;
+
+    // ------------------------------------------------------------------
+    // WebGL2 Steep Parallax Occlusion Mapping Renderer
+    // ------------------------------------------------------------------
+    const canvas = document.getElementById('pom-canvas');
+    const gl = canvas.getContext('webgl2');
+
+    const vsSrc = `#version 300 es
+    in vec2 aPos;
+    out vec2 vUv;
+    void main() {
+      vUv = aPos * 0.5 + 0.5;
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }`;
+
+    const fsSrc = `#version 300 es
+    precision highp float;
+    in vec2 vUv;
+    out vec4 fragColor;
+
+    uniform sampler2D uAlbedo;
+    uniform sampler2D uNormal;
+    uniform sampler2D uOrm;
+    uniform sampler2D uDepth;
+    uniform sampler2D uEmissive;
+
+    uniform vec4 uZoneRect; // x, y (from top), w, h
+    uniform vec3 uViewDir;
+    uniform vec3 uLightDir;
+    uniform float uDepthScale;
+    uniform float uEmissiveBoost;
+
+    vec2 steepPOM(vec2 uv, vec3 V) {
+      if (uDepthScale <= 0.0001) return uv;
+      const float layers = 16.0;
+      float layerDepth = 1.0 / layers;
+      float curLayerDepth = 0.0;
+      vec2 P = (V.xy / max(V.z, 0.35)) * uDepthScale;
+      vec2 dUV = P / layers;
+
+      vec2 curUV = uv;
+      float mapDepth = 1.0 - texture(uDepth, curUV).r;
+      for (int i = 0; i < 16; i++) {
+        if (curLayerDepth >= mapDepth) break;
+        curUV -= dUV;
+        mapDepth = 1.0 - texture(uDepth, curUV).r;
+        curLayerDepth += layerDepth;
+      }
+
+      // Linear interpolation between last two steps for smooth silhouettes
+      vec2 prevUV = curUV + dUV;
+      float afterD = mapDepth - curLayerDepth;
+      float beforeD = (1.0 - texture(uDepth, prevUV).r) - curLayerDepth + layerDepth;
+      float w = clamp(afterD / (afterD - beforeD + 1e-5), 0.0, 1.0);
+      return mix(curUV, prevUV, w);
+    }
+
+    void main() {
+      // Map screen vUv (bottom=0, top=1) to image texture coords (top=0, bottom=1 with UNPACK_FLIP_Y=false)
+      float imgY = 1.0 - vUv.y;
+      vec2 baseUv = vec2(
+        uZoneRect.x + vUv.x * uZoneRect.z,
+        uZoneRect.y + imgY * uZoneRect.w
+      );
+
+      vec3 V = normalize(uViewDir);
+      vec2 uv = steepPOM(baseUv, vec3(V.x, -V.y, V.z));
+      uv = clamp(uv, uZoneRect.xy + 0.001, uZoneRect.xy + uZoneRect.zw - 0.001);
+
+      vec3 albedo = pow(texture(uAlbedo, uv).rgb, vec3(2.2));
+      vec3 N = normalize(texture(uNormal, uv).rgb * 2.0 - 1.0);
+      vec3 orm = texture(uOrm, uv).rgb;
+      float ao = orm.r;
+      float rough = clamp(orm.g, 0.08, 0.98);
+      float metallic = orm.b;
+      vec3 em = pow(texture(uEmissive, uv).rgb, vec3(2.2)) * uEmissiveBoost;
+
+      vec3 L = normalize(uLightDir);
+      vec3 H = normalize(L + V);
+      float NdotL = max(dot(N, L), 0.0);
+      float NdotH = max(dot(N, H), 0.0);
+
+      vec3 F0 = mix(vec3(0.04), albedo, metallic);
+      float shininess = mix(128.0, 6.0, rough * rough);
+      float spec = pow(NdotH, shininess) * (0.25 + 1.2 * (1.0 - rough));
+      vec3 diffCol = albedo * (1.0 - metallic * 0.72);
+
+      // Subtle rim + warm industrial key + cool fill
+      vec3 rimLight = vec3(0.28, 0.52, 0.85) * pow(1.0 - max(dot(N, V), 0.0), 2.5) * 0.35;
+      vec3 col = diffCol * (0.22 * ao + 1.15 * NdotL * (0.35 + 0.65 * ao))
+               + F0 * spec * (0.4 + 0.8 * NdotL)
+               + rimLight * ao
+               + em;
+
+      col = col / (col + vec3(0.85)); // soft filmic tone-map
+      col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+      fragColor = vec4(col, 1.0);
+    }`;
+
+    function compileShader(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(s));
+      }
+      return s;
+    }
+
+    let prog, locs, textures = {};
+    if (gl) {
+      prog = gl.createProgram();
+      gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(prog);
+      gl.useProgram(prog);
+
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+      const aPos = gl.getAttribLocation(prog, 'aPos');
+      gl.enableVertexAttribArray(aPos);
+      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+      locs = {
+        uAlbedo: gl.getUniformLocation(prog, 'uAlbedo'),
+        uNormal: gl.getUniformLocation(prog, 'uNormal'),
+        uOrm: gl.getUniformLocation(prog, 'uOrm'),
+        uDepth: gl.getUniformLocation(prog, 'uDepth'),
+        uEmissive: gl.getUniformLocation(prog, 'uEmissive'),
+        uZoneRect: gl.getUniformLocation(prog, 'uZoneRect'),
+        uViewDir: gl.getUniformLocation(prog, 'uViewDir'),
+        uLightDir: gl.getUniformLocation(prog, 'uLightDir'),
+        uDepthScale: gl.getUniformLocation(prog, 'uDepthScale'),
+        uEmissiveBoost: gl.getUniformLocation(prog, 'uEmissiveBoost'),
+      };
+
+      const keys = ['albedo', 'normal', 'orm', 'depth', 'emissive'];
+      keys.forEach((k, idx) => {
+        const t = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0 + idx);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128,128,128,255]));
+        textures[k] = { tex: t, unit: idx };
+      });
+    } else {
+      document.getElementById('status-badge').textContent = 'WebGL2 UNAVAILABLE';
+      document.getElementById('status-badge').style.color = '#f87171';
+    }
+
+    function loadEnemyTextures(id) {
+      const status = document.getElementById('status-badge');
+      status.textContent = `LOADING ${id.toUpperCase()}...`;
+      status.style.color = '#fbbf24';
+      let loaded = 0;
+      MAP_META.forEach((m) => {
+        const img = new Image();
+        img.onload = () => {
+          if (gl && textures[m.key]) {
+            const { tex, unit } = textures[m.key];
+            gl.activeTexture(gl.TEXTURE0 + unit);
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+            gl.generateMipmap(gl.TEXTURE_2D);
+          }
+          loaded++;
+          if (loaded === MAP_META.length) {
+            status.textContent = `ACTIVE: ${id.toUpperCase()} (1024×1024 PBR + POM)`;
+            status.style.color = '#4ade80';
+          }
+        };
+        img.src = `./textures/enemies/${id}/${m.key}.png?v=20261214_1`;
+      });
+    }
+
+    // ------------------------------------------------------------------
+    // UI Wiring
+    // ------------------------------------------------------------------
+    const tabsEl = document.getElementById('enemy-tabs');
+    function selectEnemy(e) {
+      activeEnemy = e;
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.id === e.id));
+      document.getElementById('sheet-heading').textContent = `${e.name} — ${e.role}`;
+      document.getElementById('sheet-doc-link').textContent = e.doc;
+      document.getElementById('stats-grid').innerHTML = `
+        <div class="stat-box"><div class="stat-k">Scale / Hitbox</div><div class="stat-v">${e.scale}</div></div>
+        <div class="stat-box"><div class="stat-k">Base Health</div><div class="stat-v">${e.hp}</div></div>
+        <div class="stat-box" style="grid-column:span 2;"><div class="stat-k">Primary Loadout</div><div class="stat-v">${e.weapon}</div></div>
+      `;
+      document.getElementById('sheet-desc').textContent = e.desc;
+      document.getElementById('zone-tbody').innerHTML = e.zones
+        .map(([z, d]) => `<tr><td><span class="zone-badge">${z}</span></td><td>${d}</td></tr>`)
+        .join('');
+
+      document.getElementById('maps-grid').innerHTML = MAP_META.map((m) => `
+        <div class="map-tile" data-key="${m.key}">
+          <img src="./textures/enemies/${e.id}/${m.key}.png?v=20261214_1" alt="${e.name} ${m.title}" />
+          <div class="map-cap"><strong>${m.title}</strong><span>${m.desc}</span></div>
+        </div>
+      `).join('');
+
+      document.querySelectorAll('.map-tile').forEach((tile) => {
+        tile.addEventListener('click', () => {
+          const k = tile.dataset.key;
+          const m = MAP_META.find((x) => x.key === k);
+          document.getElementById('lightbox-img').src = `./textures/enemies/${e.id}/${k}.png?v=20261214_1`;
+          document.getElementById('lightbox-caption').textContent = `${e.name} — ${m.title} (${m.desc})`;
+          document.getElementById('lightbox').classList.add('open');
+        });
+      });
+
+      loadEnemyTextures(e.id);
+    }
+
+    ENEMIES.forEach((e) => {
+      const btn = document.createElement('button');
+      btn.className = 'tab-btn';
+      btn.dataset.id = e.id;
+      btn.textContent = e.name;
+      btn.addEventListener('click', () => selectEnemy(e));
+      tabsEl.appendChild(btn);
+    });
+
+    document.getElementById('rng-depth').addEventListener('input', (ev) => {
+      depthScale = parseFloat(ev.target.value);
+      document.getElementById('val-depth').textContent = depthScale.toFixed(3);
+    });
+    document.getElementById('rng-emissive').addEventListener('input', (ev) => {
+      emissiveBoost = parseFloat(ev.target.value);
+      document.getElementById('val-emissive').textContent = `${emissiveBoost.toFixed(2)}x`;
+    });
+    document.getElementById('sel-zone').addEventListener('change', (ev) => {
+      zoneKey = ev.target.value;
+    });
+    document.getElementById('btn-pom').addEventListener('click', (ev) => {
+      pomEnabled = !pomEnabled;
+      ev.target.textContent = `Parallax: ${pomEnabled ? 'ON' : 'OFF'}`;
+      ev.target.classList.toggle('on', pomEnabled);
+      document.getElementById('pom-mode-label').textContent = `POM: ${pomEnabled ? 'ON' : 'OFF'}`;
+      document.getElementById('pom-mode-label').style.color = pomEnabled ? '#4ade80' : '#f87171';
+    });
+    document.getElementById('btn-orbit').addEventListener('click', (ev) => {
+      orbitLight = !orbitLight;
+      ev.target.textContent = `Orbit Light: ${orbitLight ? 'ON' : 'OFF'}`;
+      ev.target.classList.toggle('on', orbitLight);
+    });
+
+    let dragging = false, lastX = 0, lastY = 0;
+    canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+    window.addEventListener('pointerup', () => { dragging = false; });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      tiltX = Math.max(-0.85, Math.min(0.85, tiltX + (e.clientX - lastX) * 0.008));
+      tiltY = Math.max(-0.85, Math.min(0.85, tiltY + (e.clientY - lastY) * 0.008));
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+
+    document.getElementById('btn-close-lb').addEventListener('click', () => {
+      document.getElementById('lightbox').classList.remove('open');
+    });
+    document.getElementById('lightbox').addEventListener('click', (e) => {
+      if (e.target.id === 'lightbox') document.getElementById('lightbox').classList.remove('open');
+    });
+
+    function render(ms) {
+      requestAnimationFrame(render);
+      if (!gl || !prog) return;
+      const t = ms * 0.0012;
+      const lx = orbitLight ? Math.cos(t) * 0.85 : 0.55;
+      const ly = orbitLight ? Math.sin(t * 0.7) * 0.65 + 0.35 : 0.65;
+      const vx = dragging ? tiltX : Math.sin(t * 0.5) * 0.32 + tiltX * 0.4;
+      const vy = dragging ? tiltY : Math.cos(t * 0.4) * 0.25 + tiltY * 0.4;
+      const vz = Math.sqrt(Math.max(0.25, 1.0 - vx * vx * 0.35 - vy * vy * 0.35));
+
+      const r = ZONE_RECTS[zoneKey] || ZONE_RECTS.full;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0.02, 0.03, 0.05, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(prog);
+      gl.uniform1i(locs.uAlbedo, 0);
+      gl.uniform1i(locs.uNormal, 1);
+      gl.uniform1i(locs.uOrm, 2);
+      gl.uniform1i(locs.uDepth, 3);
+      gl.uniform1i(locs.uEmissive, 4);
+      gl.uniform4f(locs.uZoneRect, r[0], r[1], r[2], r[3]);
+      gl.uniform3f(locs.uViewDir, vx, vy, vz);
+      gl.uniform3f(locs.uLightDir, lx, ly, 0.72);
+      gl.uniform1f(locs.uDepthScale, pomEnabled ? depthScale : 0.0);
+      gl.uniform1f(locs.uEmissiveBoost, emissiveBoost);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    selectEnemy(ENEMIES[0]);
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

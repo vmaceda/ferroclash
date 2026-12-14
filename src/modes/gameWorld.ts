@@ -18,7 +18,7 @@ import {
   ScoreEntry,
   Team,
 } from '../engine/types';
-import { BotEntity } from '../entities/bot';
+import { BotEntity, setEnemyQualityTier } from '../entities/bot';
 import { GoreSystem } from '../entities/gore';
 import { Player } from '../entities/player';
 import { buildBakedAOLevelGroup } from '../procgen/aoMesh';
@@ -224,6 +224,7 @@ export class GameWorld {
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
+    setEnemyQualityTier(this.settings.quality);
     this.bloomPass.enabled = cfg.bloom;
     this.bloomPass.resolution.set(w * pr * cfg.bloomScale, h * pr * cfg.bloomScale);
   }
