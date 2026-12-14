@@ -15,6 +15,7 @@ import {
   JumpPad,
   KillFeedEntry,
   LevelData,
+  PickupNode,
   QualityTier,
   ScoreEntry,
   StageMutatorId,
@@ -26,12 +27,19 @@ import { Player } from '../entities/player';
 import { buildBakedAOLevelGroup } from '../procgen/aoMesh';
 import { generateLevel } from '../procgen/levels';
 import { pickStageMutator, StageMutatorDef } from '../procgen/mutators';
-import { ArchetypeId, getPickupTexture } from '../procgen/sprites';
+import {
+  animateFlagCloth,
+  createCtfFlagVisual,
+  createPickupVisual,
+  CtfFlagVisual,
+  PickupVisual,
+} from '../procgen/pickupsAndFlags';
+import { ArchetypeId } from '../procgen/sprites';
 import { createLavaMaterial, createProceduralMaterials, createSkyboxTexture, TextureSet } from '../procgen/textures';
 import { ArenaTheme, pickTheme } from '../procgen/themes';
 import { DamageableTarget, ProjectileSystem } from '../weapons/projectiles';
 import { WeaponViewmodel } from '../weapons/viewmodel';
-import { WEAPONS } from '../weapons/weapons';
+import { WEAPON_ORDER, WEAPONS } from '../weapons/weapons';
 
 export const AUGMENTS_POOL: Augment[] = [
   {
@@ -110,6 +118,13 @@ export interface HUDState {
   stageCleared: boolean;
   stageWon: boolean;
   pendingAugmentPicks: number;
+  fireBloom: number;
+  furyPoints: number;
+  furyRank: string;
+  furyBadge: string;
+  crosshairTarget: { name: string; health: number; maxHealth: number; dist: number } | null;
+  damagePopups: { id: number; x: number; y: number; text: string; color: string; crit: boolean }[];
+  radarBlips: { dx: number; dz: number; kind: 'enemy' | 'ally' | 'pickup' | 'flag_red' | 'flag_blue' | 'exit' }[];
   usingGamepad: boolean;
   usingTouch: boolean;
 }
@@ -162,14 +177,33 @@ export class GameWorld {
     life: number;
   }[] = [];
 
-  private redFlagMesh?: THREE.Mesh;
-  private blueFlagMesh?: THREE.Mesh;
+  private pickupVisuals: { pk: PickupNode; vis: PickupVisual }[] = [];
+  private redFlagMesh?: THREE.Object3D;
+  private blueFlagMesh?: THREE.Object3D;
+  private redFlagVis?: CtfFlagVisual;
+  private blueFlagVis?: CtfFlagVisual;
   private extractionMesh?: THREE.Mesh;
   private redFlagDroppedPos: THREE.Vector3 | null = null;
   private blueFlagDroppedPos: THREE.Vector3 | null = null;
 
   private hitMarkerTimer = 0;
   private hitMarkerKind = 0;
+  private hitstopTimer = 0;
+  private fireBloom = 0;
+  private furyPoints = 0;
+  private furyDecayDelay = 0;
+  private furyBadge = '';
+  private furyBadgeTimer = 0;
+  private lastKillWeapon = '';
+  private damagePopups3D: {
+    id: number;
+    worldPos: THREE.Vector3;
+    text: string;
+    color: string;
+    crit: boolean;
+    timer: number;
+  }[] = [];
+  private nextPopupId = 1;
   private announcementText = '';
   private announcementTimer = 0;
   private firstBloodDone = false;
@@ -295,6 +329,14 @@ export class GameWorld {
     this.bossPhase2MinionsSpawned = false;
     this.firstBloodDone = false;
     this.killFeed = [];
+    this.hitstopTimer = 0;
+    this.fireBloom = 0;
+    this.furyPoints = 0;
+    this.furyDecayDelay = 0;
+    this.furyBadge = '';
+    this.furyBadgeTimer = 0;
+    this.lastKillWeapon = '';
+    this.damagePopups3D = [];
     if (stage === 1 || mode !== 'gauntlet') {
       this.player.kills = 0;
       this.player.deaths = 0;
@@ -605,10 +647,13 @@ export class GameWorld {
     this.blueFlagDroppedPos = null;
 
     this.animatedPrisms = [];
+    this.pickupVisuals = [];
     this.liftMeshes = [];
     this.ventMeshes = [];
     this.barrierMeshes = [];
     this.killShards = [];
+    this.redFlagVis = undefined;
+    this.blueFlagVis = undefined;
     this.playerLavaCooldown = 0;
     this.botLavaCooldowns.clear();
     this.theme = pickTheme(this.seed, this.stage, this.lastThemeId);
@@ -725,35 +770,32 @@ export class GameWorld {
       }
     }
 
-    // Pickups
+    // 3D PBR + Emissive Pickups with Holo-Recharge Pads
     for (const pk of this.level.pickups) {
-      const mat = new THREE.MeshBasicMaterial({
-        map: getPickupTexture(pk.kind),
-        transparent: true,
-        alphaTest: 0.4,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), mat);
-      mesh.position.copy(pk.position);
-      this.levelGroup.add(mesh);
-      pk.mesh = mesh;
+      const vis = createPickupVisual(pk.kind);
+      vis.group.position.copy(pk.position);
+      this.levelGroup.add(vis.group);
+      pk.mesh = vis.group;
+      this.pickupVisuals.push({ pk, vis });
     }
 
-    // CTF Flags
+    // 3D Waving CTF Flags + Base Pedestals + Team Sky-Beacons
     if (this.mode === 'ctf' && this.level.redFlagPos && this.level.blueFlagPos) {
-      this.redFlagMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.9, 2.6, 0.2),
-        new THREE.MeshBasicMaterial({ color: 0xef4444 })
-      );
-      this.redFlagMesh.position.copy(this.level.redFlagPos).add(new THREE.Vector3(0, 1.5, 0));
-      this.levelGroup.add(this.redFlagMesh);
+      const redVis = createCtfFlagVisual('red');
+      redVis.pedestalGroup.position.copy(this.level.redFlagPos);
+      this.levelGroup.add(redVis.pedestalGroup);
+      redVis.flagGroup.position.copy(this.level.redFlagPos);
+      this.levelGroup.add(redVis.flagGroup);
+      this.redFlagMesh = redVis.flagGroup;
+      this.redFlagVis = redVis;
 
-      this.blueFlagMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.9, 2.6, 0.2),
-        new THREE.MeshBasicMaterial({ color: 0x3b82f6 })
-      );
-      this.blueFlagMesh.position.copy(this.level.blueFlagPos).add(new THREE.Vector3(0, 1.5, 0));
-      this.levelGroup.add(this.blueFlagMesh);
+      const blueVis = createCtfFlagVisual('blue');
+      blueVis.pedestalGroup.position.copy(this.level.blueFlagPos);
+      this.levelGroup.add(blueVis.pedestalGroup);
+      blueVis.flagGroup.position.copy(this.level.blueFlagPos);
+      this.levelGroup.add(blueVis.flagGroup);
+      this.blueFlagMesh = blueVis.flagGroup;
+      this.blueFlagVis = blueVis;
     }
   }
 
@@ -799,16 +841,14 @@ export class GameWorld {
       const mutNote = this.activeMutator.id !== 'none' ? ` — ${this.activeMutator.name}` : '';
       this.showAnnouncement(`STAGE ${this.stage}: ${this.theme.name}${mutNote}`);
     } else if (this.mode === 'deathmatch') {
-      const names = ['KHORN', 'VALKYR', 'SLAG-9', 'REAPER', 'VORTEX', 'IRONCLAD'];
+      const names = ['KHORN', 'VALKYR', 'SLAG-9', 'REAPER', 'VORTEX', 'IRONCLAD', 'TITAN', 'NEXUS'];
       const archs: ArchetypeId[] = ['gladiator_red', 'gladiator_gold', 'gladiator_blue', 'bastion'];
-      for (let i = 0; i < 6; i++) {
-        const sp = this.level.spawns[i % this.level.spawns.length];
-        const bot = new BotEntity(`bot_${i}`, names[i], archs[i % archs.length], 'none', true, this.scene);
+      const dmBotCount = Math.min(8, 6 + Math.floor((this.stage - 1) / 2));
+      for (let i = 0; i < dmBotCount; i++) {
+        const sp = this.level.spawns[(i + 1) % this.level.spawns.length] ?? this.level.spawns[0];
+        const bot = new BotEntity(`bot_${i}`, names[i % names.length], archs[i % archs.length], 'none', true, this.scene);
         bot.maxHealth = Math.round(bot.maxHealth * this.activeMutator.enemyHpMult);
-        bot.spawnAt(
-          sp.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3)),
-          sp.yaw
-        );
+        bot.spawnAt(sp.position.clone(), sp.yaw);
         this.bots.push(bot);
       }
       const mutNote = this.activeMutator.id !== 'none' ? ` [${this.activeMutator.name}]` : '';
@@ -833,6 +873,35 @@ export class GameWorld {
       const mutNote = this.activeMutator.id !== 'none' ? ` [${this.activeMutator.name}]` : '';
       this.showAnnouncement(`CTF STAGE ${this.stage} — ${this.ctfLimit} CAPTURES${mutNote}`);
     }
+  }
+
+  private pickSafeBotSpawn(team: Team) {
+    const candidates = this.level.spawns.filter((s) => team === 'none' || s.team === team);
+    const pool = candidates.length > 0 ? candidates : this.level.spawns;
+    const sorted = [...pool].sort(
+      (a, b) => b.position.distanceToSquared(this.player.pos) - a.position.distanceToSquared(this.player.pos)
+    );
+    const topK = sorted.slice(0, Math.min(3, sorted.length));
+    return topK[Math.floor(Math.random() * topK.length)] ?? pool[0];
+  }
+
+  private addFury(points: number, badge?: string): void {
+    this.furyPoints = Math.min(100, this.furyPoints + points);
+    this.furyDecayDelay = 3.5;
+    if (badge) {
+      this.furyBadge = badge;
+      this.furyBadgeTimer = 2.0;
+    }
+  }
+
+  private getFuryRank(): string {
+    if (this.furyPoints >= 94) return 'FERRO-GOD';
+    if (this.furyPoints >= 82) return 'S';
+    if (this.furyPoints >= 66) return 'A';
+    if (this.furyPoints >= 48) return 'B';
+    if (this.furyPoints >= 30) return 'C';
+    if (this.furyPoints >= 15) return 'D';
+    return '';
   }
 
   private spawnGauntletHubWave(hubIdx: number, lockRoom: boolean): void {
@@ -1000,6 +1069,30 @@ export class GameWorld {
       this.hitMarkerKind = 2;
       this.hitMarkerTimer = 0.25;
       soundEngine.playHitMarker(true);
+      let furyGain = 18;
+      let styleTag = '';
+      if (weaponLabel === 'RING-OUT!') {
+        furyGain += 18;
+        styleTag = 'RING-OUT!';
+      } else if (victimBot && this.player.pos.distanceTo(victimBot.pos) > 35) {
+        furyGain += 15;
+        styleTag = 'LONGSHOT!';
+      } else if (victimBot && !victimBot.grounded && victimBot.vel.y > 1.5) {
+        furyGain += 15;
+        styleTag = 'AIRSHOT!';
+      }
+      if (this.lastKillWeapon && this.lastKillWeapon !== weaponLabel) {
+        furyGain += 10;
+        if (!styleTag) styleTag = 'ARSENAL SWAP!';
+      }
+      this.lastKillWeapon = weaponLabel;
+      this.addFury(furyGain, styleTag || undefined);
+      if (styleTag && this.player.multiKillCount < 2) {
+        this.showAnnouncement(styleTag);
+      }
+      if (victimBot?.isBoss || (victimBot && victimBot.lastOverkill >= 35) || this.player.multiKillCount >= 2) {
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
+      }
       if (this.player.multiKillCount < 2 && Math.random() < 0.45) {
         soundEngine.playTaunt(this.playerTauntVoice);
       }
@@ -1118,6 +1211,7 @@ export class GameWorld {
     const rateMult =
       p.augments.fireRateMult *
       this.activeMutator.fireRateMult *
+      (1 + (this.furyPoints / 100) * 0.12) *
       (p.overchargeTimer > 0 ? 1.35 : 1.0);
     const splashMult = p.augments.splashRadiusMult * this.activeMutator.splashMult;
 
@@ -1177,11 +1271,27 @@ export class GameWorld {
 
     const wantPrimary = input.fireHeld || (input.usingTouch && this.settings.mobileAutoFire && autoFireReady);
 
+    if (wantPrimary && p.fireCooldown <= 0 && p.ammo[wId] < def.ammoPerShot) {
+      const nextReady = WEAPON_ORDER.find((id) => p.ammo[id] >= WEAPONS[id].ammoPerShot);
+      if (nextReady && nextReady !== wId) {
+        p.prevWeapon = p.currentWeapon;
+        p.currentWeapon = nextReady;
+        p.zoomed = false;
+        this.viewmodel.setWeapon(nextReady);
+        soundEngine.playUiClick();
+      }
+      return;
+    }
+
     if (wantPrimary && p.fireCooldown <= 0 && p.ammo[wId] >= def.ammoPerShot) {
       p.ammo[wId] -= def.ammoPerShot;
       p.fireCooldown = def.primaryCooldown / rateMult;
+      const isHeavy = wId === 'hydra' || wId === 'railgun' || wId === 'singularity';
+      this.fireBloom = Math.min(1, this.fireBloom + (isHeavy ? 0.85 : 0.45));
+      p.screenShake = Math.max(p.screenShake, isHeavy ? 0.16 : 0.06);
+      if (isHeavy) p.fovKick = Math.max(p.fovKick, 3.2);
       soundEngine.playWeaponFire(wId, false);
-      this.viewmodel.triggerFire(wId === 'hydra' || wId === 'railgun' || wId === 'singularity');
+      this.viewmodel.triggerFire(isHeavy);
       if (input.usingGamepad) this.input.rumble(70, 0.3, 0.6);
 
       if (wId === 'hydra') {
@@ -1264,9 +1374,31 @@ export class GameWorld {
       if (this.paused) this.input.exitPointerLock();
     }
 
-    if (!this.paused && !this.matchOver && !this.stageCleared) {
+    if (this.fireBloom > 0) this.fireBloom = Math.max(0, this.fireBloom - dt * 4.2);
+    if (this.furyBadgeTimer > 0) {
+      this.furyBadgeTimer -= dt;
+      if (this.furyBadgeTimer <= 0) this.furyBadge = '';
+    }
+    if (this.furyDecayDelay > 0) {
+      this.furyDecayDelay -= dt;
+    } else if (this.furyPoints > 0) {
+      this.furyPoints = Math.max(0, this.furyPoints - dt * 6.5);
+    }
+    for (let i = this.damagePopups3D.length - 1; i >= 0; i--) {
+      this.damagePopups3D[i].timer -= dt;
+      this.damagePopups3D[i].worldPos.y += dt * 1.4;
+      if (this.damagePopups3D[i].timer <= 0) this.damagePopups3D.splice(i, 1);
+    }
+
+    const inHitstop = this.hitstopTimer > 0;
+    if (inHitstop) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+    }
+
+    if (!this.paused && !this.matchOver && !this.stageCleared && !inHitstop) {
       const gravity = 26 * this.activeMutator.gravityMult;
-      const mutatorSpeedMult = this.activeMutator.playerSpeedMult;
+      const mutatorSpeedMult =
+        this.activeMutator.playerSpeedMult * (1 + (this.furyPoints / 100) * 0.12);
 
       // Update moving hydraulic lifts and pulsing floor vents before movement
       this.updateDynamicArenaElements(dt);
@@ -1363,11 +1495,27 @@ export class GameWorld {
           height: b.height,
           applyPull: (v: THREE.Vector3) => { b.vel.add(v); },
           applyDamage: (amt: number, kb: THREE.Vector3, ownerId: string, wLabel: string) => {
-            const died = b.takeDamage(amt, kb);
-            if (ownerId === 'player' && !died) {
-              this.hitMarkerKind = amt >= 70 ? 3 : 1;
-              this.hitMarkerTimer = 0.14;
-              soundEngine.playHitMarker(false);
+            const died = b.takeDamage(amt, kb, ownerId);
+            if (ownerId === 'player') {
+              const isCrit = amt >= 70;
+              this.damagePopups3D.push({
+                id: this.nextPopupId++,
+                worldPos: b.getHeadPos().add(new THREE.Vector3((Math.random() - 0.5) * 0.5, 0.35, (Math.random() - 0.5) * 0.5)),
+                text: `${Math.round(amt)}${isCrit ? '!' : ''}`,
+                color: isCrit ? '#facc15' : '#f8fafc',
+                crit: isCrit,
+                timer: 0.65,
+              });
+              if (this.damagePopups3D.length > 14) this.damagePopups3D.shift();
+              if (isCrit) {
+                this.addFury(12, 'CRIT!');
+                this.hitstopTimer = Math.max(this.hitstopTimer, 0.024);
+              }
+              if (!died) {
+                this.hitMarkerKind = isCrit ? 3 : 1;
+                this.hitMarkerTimer = 0.14;
+                soundEngine.playHitMarker(false);
+              }
             }
             if (died) {
               const isOverkill =
@@ -1415,9 +1563,23 @@ export class GameWorld {
 
       for (const bot of this.bots) {
         if (!bot.alive && bot.isBotPlayer && bot.respawnTimer <= 0) {
-          const spList = this.level.spawns.filter((s) => bot.team === 'none' || s.team === bot.team);
-          const sp = spList[Math.floor(Math.random() * spList.length)] ?? this.level.spawns[0];
+          const sp = this.pickSafeBotSpawn(bot.team);
           bot.spawnAt(sp.position, sp.yaw);
+          this.gore.spawnSparks(sp.position, 0x38bdf8, 8, 6);
+        }
+
+        // Recovery if a bot is stuck for 6+ seconds
+        if (bot.alive && bot.isStuck) {
+          bot.isStuck = false;
+          if (bot.isBotPlayer) {
+            const sp = this.pickSafeBotSpawn(bot.team);
+            bot.spawnAt(sp.position, sp.yaw);
+            this.gore.spawnSparks(sp.position, 0x38bdf8, 8, 6);
+          } else if (this.level.waypoints.length > 0) {
+            const wp = this.level.waypoints[Math.floor(Math.random() * this.level.waypoints.length)];
+            bot.pos.copy(wp.position).add(new THREE.Vector3(0, 0.4, 0));
+            bot.vel.set(0, 0, 0);
+          }
         }
 
         let objPos: THREE.Vector3 | null = null;
@@ -1426,6 +1588,17 @@ export class GameWorld {
             objPos = bot.team === 'red' ? this.level.redFlagPos : this.level.blueFlagPos;
           } else if (Math.random() < 0.65) {
             objPos = bot.team === 'red' ? (this.blueFlagDroppedPos ?? this.level.blueFlagPos) : (this.redFlagDroppedPos ?? this.level.redFlagPos);
+          }
+        } else if (this.mode === 'deathmatch' && bot.alive && bot.health < bot.maxHealth * 0.55) {
+          let bestPkDist = Infinity;
+          for (const pk of this.level.pickups) {
+            if (pk.cooldown <= 0 && (pk.kind === 'health' || pk.kind === 'armor' || pk.kind === 'overcharge')) {
+              const d = bot.pos.distanceToSquared(pk.position);
+              if (d < bestPkDist) {
+                bestPkDist = d;
+                objPos = pk.position;
+              }
+            }
           }
         }
 
@@ -1442,6 +1615,28 @@ export class GameWorld {
           gravity,
           botSkillMult
         );
+
+        // Bot Void-Kill & Out-of-Bounds Check (fixes permanent softlocks!)
+        if (
+          bot.alive &&
+          (bot.pos.y < this.level.bounds.killY ||
+            Math.abs(bot.pos.x) > Math.max(Math.abs(this.level.bounds.minX), Math.abs(this.level.bounds.maxX)) + 16 ||
+            Math.abs(bot.pos.z) > Math.max(Math.abs(this.level.bounds.minZ), Math.abs(this.level.bounds.maxZ)) + 16)
+        ) {
+          const creditRecent =
+            bot.lastDamagerId && performance.now() - bot.lastDamagerTime < 5000
+              ? bot.lastDamagerId
+              : 'void';
+          bot.takeDamage(9999);
+          bot.triggerDeath(true);
+          if (bot.carryingFlag !== 'none') {
+            // Return void-dropped flag straight to base so it's never unreachable
+            if (bot.carryingFlag === 'red') this.redFlagDroppedPos = null;
+            if (bot.carryingFlag === 'blue') this.blueFlagDroppedPos = null;
+            bot.carryingFlag = 'none';
+          }
+          this.registerKill(creditRecent, bot.id, creditRecent === 'void' ? 'VOID' : 'RING-OUT!');
+        }
 
         // Molten Lava Hazard Pit check (Bots)
         const bCd = Math.max(0, (this.botLavaCooldowns.get(bot.id) ?? 0) - dt);
@@ -1599,6 +1794,86 @@ export class GameWorld {
     while (relDmgAngle > Math.PI) relDmgAngle -= Math.PI * 2;
     while (relDmgAngle < -Math.PI) relDmgAngle += Math.PI * 2;
 
+    // Crosshair Target Readout
+    const camEye = this.player.getEyePosition();
+    const camDir = this.player.getLookDirection();
+    let crosshairTarget: HUDState['crosshairTarget'] = null;
+    let bestTargetDot = 0.99;
+    for (const b of this.bots) {
+      if (!b.alive) continue;
+      if (this.player.team !== 'none' && b.team === this.player.team) continue;
+      const toB = b.getCenter().sub(camEye);
+      const dist = toB.length();
+      if (dist > 110 || dist < 0.5) continue;
+      toB.normalize();
+      const dot = camDir.dot(toB);
+      if (dot > bestTargetDot) {
+        const hit = raycastBlocks(camEye, toB, dist, this.level.blocks);
+        if (!hit || hit.distance >= dist - 0.8) {
+          bestTargetDot = dot;
+          crosshairTarget = {
+            name: b.isBoss ? b.bossName : b.name,
+            health: Math.ceil(b.health),
+            maxHealth: b.maxHealth,
+            dist: Math.round(dist),
+          };
+        }
+      }
+    }
+
+    // Project floating damage popups to screen percentage coordinates
+    const damagePopups: HUDState['damagePopups'] = [];
+    for (const dp of this.damagePopups3D) {
+      const proj = dp.worldPos.clone().project(this.camera);
+      if (proj.z > -1 && proj.z < 1) {
+        damagePopups.push({
+          id: dp.id,
+          x: (proj.x * 0.5 + 0.5) * 100,
+          y: (-proj.y * 0.5 + 0.5) * 100,
+          text: dp.text,
+          color: dp.color,
+          crit: dp.crit,
+        });
+      }
+    }
+
+    // Compact Tactical Radar Blips (player-yaw-aligned, range 48m)
+    const radarBlips: HUDState['radarBlips'] = [];
+    const cosY = Math.cos(this.player.yaw);
+    const sinY = Math.sin(this.player.yaw);
+    const pushBlip = (wp: THREE.Vector3, kind: HUDState['radarBlips'][number]['kind'], clampEdge = false) => {
+      const vx = wp.x - this.player.pos.x;
+      const vz = wp.z - this.player.pos.z;
+      // Rotate world offset into player-local radar coordinates (+Z is backward, -Z is forward)
+      let lx = (vx * cosY - vz * sinY) / 48;
+      let lz = (vx * sinY + vz * cosY) / 48;
+      const mag = Math.hypot(lx, lz);
+      if (mag > 1) {
+        if (!clampEdge) return;
+        lx /= mag;
+        lz /= mag;
+      }
+      radarBlips.push({ dx: lx, dz: lz, kind });
+    };
+
+    for (const b of this.bots) {
+      if (!b.alive) continue;
+      const isAlly = this.player.team !== 'none' && b.team === this.player.team;
+      pushBlip(b.pos, isAlly ? 'ally' : 'enemy');
+    }
+    for (const pk of this.level.pickups) {
+      if (pk.cooldown <= 0 && (pk.kind === 'overcharge' || pk.kind === 'velocity' || pk.kind === 'armor')) {
+        pushBlip(pk.position, 'pickup');
+      }
+    }
+    if (this.mode === 'ctf' && this.level.redFlagPos && this.level.blueFlagPos) {
+      pushBlip(this.redFlagDroppedPos ?? this.level.redFlagPos, 'flag_red', true);
+      pushBlip(this.blueFlagDroppedPos ?? this.level.blueFlagPos, 'flag_blue', true);
+    }
+    if (this.mode === 'gauntlet' && this.level.extractionPos) {
+      pushBlip(this.level.extractionPos, 'exit', true);
+    }
+
     return {
       health: Math.ceil(this.player.health),
       maxHealth: this.player.maxHealth,
@@ -1644,6 +1919,13 @@ export class GameWorld {
       stageCleared: this.stageCleared,
       stageWon: this.stageWon,
       pendingAugmentPicks: this.pendingAugmentPicks,
+      fireBloom: this.fireBloom,
+      furyPoints: Math.round(this.furyPoints),
+      furyRank: this.getFuryRank(),
+      furyBadge: this.furyBadge,
+      crosshairTarget,
+      damagePopups,
+      radarBlips,
       usingGamepad: input.usingGamepad,
       usingTouch: input.usingTouch,
     };
@@ -1972,6 +2254,24 @@ export class GameWorld {
       pr.rotation.y = this.animTime * 1.4 + i;
       pr.rotation.x = Math.sin(this.animTime * 1.1 + i) * 0.35;
     }
+    for (let i = 0; i < this.pickupVisuals.length; i++) {
+      const pv = this.pickupVisuals[i];
+      const available = pv.pk.cooldown <= 0;
+      pv.vis.group.visible = true;
+      pv.vis.spinPart.visible = available;
+      if (pv.vis.beam) pv.vis.beam.visible = available;
+      pv.vis.padRingMat.opacity = available ? 0.85 : 0.18;
+      if (available) {
+        pv.vis.spinPart.rotation.y = this.animTime * 2.1 + i;
+        pv.vis.spinPart.position.y = 0.48 + Math.sin(this.animTime * 3.2 + i) * 0.14;
+      }
+    }
+    if (this.redFlagVis) {
+      animateFlagCloth(this.redFlagVis.clothGeo, this.redFlagVis.baseClothPos, this.animTime);
+    }
+    if (this.blueFlagVis) {
+      animateFlagCloth(this.blueFlagVis.clothGeo, this.blueFlagVis.baseClothPos, this.animTime + 1.4);
+    }
     for (let i = 0; i < this.animatedJumpRings.length; i++) {
       const jr = this.animatedJumpRings[i];
       jr.position.y = Math.sin(this.animTime * 4.5 + i) * 0.16;
@@ -2032,12 +2332,12 @@ export class GameWorld {
     const blueFlagActual = blueCarrier ? blueCarrier.pos : (this.blueFlagDroppedPos ?? blueBase);
 
     if (this.redFlagMesh) {
-      this.redFlagMesh.position.copy(redFlagActual).add(new THREE.Vector3(0, 1.8, 0));
-      this.redFlagMesh.rotation.y += 0.04;
+      this.redFlagMesh.position.copy(redFlagActual);
+      this.redFlagMesh.rotation.y = Math.sin(this.animTime * 0.7) * 0.12;
     }
     if (this.blueFlagMesh) {
-      this.blueFlagMesh.position.copy(blueFlagActual).add(new THREE.Vector3(0, 1.8, 0));
-      this.blueFlagMesh.rotation.y += 0.04;
+      this.blueFlagMesh.position.copy(blueFlagActual);
+      this.blueFlagMesh.rotation.y = Math.sin(this.animTime * 0.7 + 1.0) * 0.12;
     }
 
     // Player (Blue team) touching Red Flag

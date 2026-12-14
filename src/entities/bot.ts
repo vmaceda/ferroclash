@@ -167,6 +167,11 @@ export class BotEntity {
   public bossPhase2 = false;
   public bossName = '';
   public visualScale = 1;
+  public lastDamagerId: string | null = null;
+  public lastDamagerTime = 0;
+  public isStuck = false;
+  private stuckTimer = 0;
+  private lastCheckPos = new THREE.Vector3();
   private bossLight: THREE.PointLight | null = null;
   private tex: THREE.CanvasTexture;
   private animTimer = 0;
@@ -338,6 +343,11 @@ export class BotEntity {
     this.deathCorpseTimer = 0;
     this.burstRemaining = 0;
     this.telegraphTimer = 0;
+    this.lastDamagerId = null;
+    this.lastDamagerTime = 0;
+    this.isStuck = false;
+    this.stuckTimer = 0;
+    this.lastCheckPos.copy(pos);
     if (this.laserLine) this.laserLine.visible = false;
     this.alive = true;
     this.carryingFlag = 'none';
@@ -349,8 +359,12 @@ export class BotEntity {
     this.currentWaypoint = -1;
   }
 
-  takeDamage(amount: number, knockback?: THREE.Vector3): boolean {
+  takeDamage(amount: number, knockback?: THREE.Vector3, attackerId?: string): boolean {
     if (!this.alive) return false;
+    if (attackerId && attackerId !== this.id) {
+      this.lastDamagerId = attackerId;
+      this.lastDamagerTime = performance.now();
+    }
     this.health -= amount;
     this.painFlash = 0.24;
     if (knockback) this.vel.add(knockback);
@@ -367,7 +381,7 @@ export class BotEntity {
       this.telegraphTimer = 0;
       if (this.laserLine) this.laserLine.visible = false;
       if (this.bossLight) this.bossLight.visible = false;
-      this.respawnTimer = this.isBotPlayer ? 3.0 : 99999;
+      this.respawnTimer = this.isBotPlayer ? 2.2 : 99999;
       this.mesh.visible = false;
       return true;
     }
@@ -511,6 +525,23 @@ export class BotEntity {
     if (this.leapCooldown > 0) this.leapCooldown -= dt;
     if (this.jumpPadCooldown > 0) this.jumpPadCooldown -= dt;
     if (this.jumpPadAirLockTimer > 0) this.jumpPadAirLockTimer -= dt;
+
+    // Stuck watchdog: if bot hasn't moved >= 1.2m in 6.0s, flag for recovery & hop
+    if (this.pos.distanceToSquared(this.lastCheckPos) >= 1.44) {
+      this.lastCheckPos.copy(this.pos);
+      this.stuckTimer = 0;
+    } else {
+      this.stuckTimer += dt;
+      if (this.stuckTimer >= 6.0) {
+        this.stuckTimer = 0;
+        this.isStuck = true;
+        this.currentWaypoint = -1;
+        if (this.grounded) {
+          this.vel.y = 8.0;
+          this.grounded = false;
+        }
+      }
+    }
     this.strafeTimer -= dt;
     if (this.strafeTimer <= 0) {
       this.strafeDir = Math.random() < 0.5 ? -1 : 1;
