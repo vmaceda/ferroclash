@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createPomMaterial } from '../engine/pomMaterial';
 import { ArenaTheme } from './themes';
 
 function makeCanvas(size = 256): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -175,165 +176,10 @@ export function createLavaMaterial(): THREE.MeshBasicMaterial {
 }
 
 export function createProceduralMaterials(): TextureSet {
-  // 1. Riveted Rusted Steel Wall (256px + bump/roughness)
-  const [cSteel, sCtx] = makeCanvas(256);
-  const [bSteel, bsCtx] = makeCanvas(256);
-  sCtx.fillStyle = '#48505e';
-  sCtx.fillRect(0, 0, 256, 256);
-  bsCtx.fillStyle = '#808080';
-  bsCtx.fillRect(0, 0, 256, 256);
+  const v = '?v=20261214_1';
+  const base = './textures/arena';
 
-  for (let i = 0; i < 1600; i++) {
-    const px = (i * 73) % 256;
-    const py = (i * 139) % 256;
-    sCtx.fillStyle = i % 6 === 0 ? '#784429' : i % 2 === 0 ? '#596373' : '#39404d';
-    sCtx.fillRect(px, py, 3, 2);
-    bsCtx.fillStyle = i % 3 === 0 ? '#686868' : '#949494';
-    bsCtx.fillRect(px, py, 2, 2);
-  }
-  sCtx.strokeStyle = '#20242d';
-  sCtx.lineWidth = 5;
-  sCtx.strokeRect(3, 3, 250, 122);
-  sCtx.strokeRect(3, 130, 250, 122);
-  bsCtx.strokeStyle = '#262626';
-  bsCtx.lineWidth = 5;
-  bsCtx.strokeRect(3, 3, 250, 122);
-  bsCtx.strokeRect(3, 130, 250, 122);
-
-  for (let x = 16; x < 248; x += 36) {
-    for (const ry of [12, 114, 140, 240]) {
-      sCtx.fillStyle = '#9aa5b8';
-      sCtx.fillRect(x, ry, 5, 5);
-      bsCtx.fillStyle = '#e5e5e5';
-      bsCtx.fillRect(x, ry, 5, 5);
-    }
-  }
-
-  // 2. Industrial Gothic Arch Trim (256px + bump)
-  const [cTrim, tCtx] = makeCanvas(256);
-  const [bTrim, btCtx] = makeCanvas(256);
-  tCtx.fillStyle = '#464d5a';
-  tCtx.fillRect(0, 0, 256, 256);
-  btCtx.fillStyle = '#909090';
-  btCtx.fillRect(0, 0, 256, 256);
-
-  for (let x = 20; x < 240; x += 72) {
-    tCtx.fillStyle = '#232730';
-    tCtx.fillRect(x, 44, 52, 168);
-    tCtx.beginPath();
-    tCtx.arc(x + 26, 44, 26, Math.PI, 0);
-    tCtx.fill();
-
-    btCtx.fillStyle = '#303030';
-    btCtx.fillRect(x, 44, 52, 168);
-    btCtx.beginPath();
-    btCtx.arc(x + 26, 44, 26, Math.PI, 0);
-    btCtx.fill();
-  }
-  tCtx.fillStyle = '#d97706';
-  tCtx.fillRect(0, 10, 256, 10);
-  tCtx.fillRect(0, 234, 256, 10);
-  btCtx.fillStyle = '#dcdcdc';
-  btCtx.fillRect(0, 10, 256, 10);
-  btCtx.fillRect(0, 234, 256, 10);
-
-  // 3. Weathered Hazard Stripes (256px)
-  const [cHaz, hCtx] = makeCanvas(256);
-  hCtx.fillStyle = '#181b22';
-  hCtx.fillRect(0, 0, 256, 256);
-  hCtx.fillStyle = '#eab308';
-  for (let i = -256; i < 512; i += 64) {
-    hCtx.beginPath();
-    hCtx.moveTo(i, 0);
-    hCtx.lineTo(i + 32, 0);
-    hCtx.lineTo(i + 32 + 256, 256);
-    hCtx.lineTo(i + 256, 256);
-    hCtx.closePath();
-    hCtx.fill();
-  }
-  // Scuff weathering
-  hCtx.fillStyle = 'rgba(30, 32, 38, 0.38)';
-  for (let i = 0; i < 400; i++) {
-    hCtx.fillRect((i * 89) % 256, (i * 113) % 256, 4, 2);
-  }
-
-  // 4. Oxidized Grated Iron (128px + bump)
-  const [cGrate, gCtx] = makeCanvas(128);
-  const [bGrate, bgCtx] = makeCanvas(128);
-  gCtx.fillStyle = '#24201f';
-  gCtx.fillRect(0, 0, 128, 128);
-  bgCtx.fillStyle = '#222222';
-  bgCtx.fillRect(0, 0, 128, 128);
-  gCtx.fillStyle = '#735847';
-  bgCtx.fillStyle = '#c8c8c8';
-  for (let y = 0; y < 128; y += 16) {
-    gCtx.fillRect(0, y, 128, 6);
-    gCtx.fillRect(y, 0, 6, 128);
-    bgCtx.fillRect(0, y, 128, 6);
-    bgCtx.fillRect(y, 0, 6, 128);
-  }
-  gCtx.fillStyle = '#9b8473';
-  for (let y = 0; y < 128; y += 32) {
-    gCtx.fillRect(0, y, 128, 2);
-    gCtx.fillRect(y, 0, 2, 128);
-  }
-
-  // 5. Glowing Energy Conduits (256px)
-  const [cCond, conCtx] = makeCanvas(256);
-  conCtx.fillStyle = '#242a36';
-  conCtx.fillRect(0, 0, 256, 256);
-  conCtx.fillStyle = '#d97706';
-  conCtx.fillRect(42, 0, 22, 256);
-  conCtx.fillStyle = '#00e5ff';
-  conCtx.fillRect(108, 0, 40, 256);
-  conCtx.fillStyle = '#ccffff';
-  conCtx.fillRect(120, 0, 16, 256);
-  conCtx.fillStyle = '#f59e0b';
-  conCtx.fillRect(192, 0, 20, 256);
-
-  // 6. Chipped Reinforced Brutalist Concrete Floor (256px + bump)
-  const [cFloor, fCtx] = makeCanvas(256);
-  const [bFloor, bfCtx] = makeCanvas(256);
-  fCtx.fillStyle = '#585e6a';
-  fCtx.fillRect(0, 0, 256, 256);
-  bfCtx.fillStyle = '#888888';
-  bfCtx.fillRect(0, 0, 256, 256);
-
-  for (let gx = 0; gx < 256; gx += 128) {
-    for (let gy = 0; gy < 256; gy += 128) {
-      fCtx.fillStyle = '#6a7280';
-      fCtx.fillRect(gx + 8, gy + 8, 112, 112);
-      bfCtx.fillStyle = '#a0a0a0';
-      bfCtx.fillRect(gx + 8, gy + 8, 112, 112);
-      fCtx.strokeStyle = '#343943';
-      fCtx.lineWidth = 6;
-      fCtx.strokeRect(gx, gy, 128, 128);
-      bfCtx.strokeStyle = '#303030';
-      bfCtx.lineWidth = 6;
-      bfCtx.strokeRect(gx, gy, 128, 128);
-    }
-  }
-  fCtx.strokeStyle = '#383d47';
-  fCtx.lineWidth = 2;
-  fCtx.beginPath();
-  fCtx.moveTo(28, 36);
-  fCtx.lineTo(72, 84);
-  fCtx.moveTo(164, 44);
-  fCtx.lineTo(214, 98);
-  fCtx.stroke();
-
-  // 7. Team Red & Blue Fortress Walls
-  const [cRed, rCtx] = makeCanvas(256);
-  rCtx.drawImage(cSteel, 0, 0);
-  rCtx.fillStyle = 'rgba(220, 38, 38, 0.62)';
-  rCtx.fillRect(0, 88, 256, 80);
-
-  const [cBlue, bCtx] = makeCanvas(256);
-  bCtx.drawImage(cSteel, 0, 0);
-  bCtx.fillStyle = 'rgba(37, 99, 235, 0.62)';
-  bCtx.fillRect(0, 88, 256, 80);
-
-  // 8. Jump Pad Chevron
+  // Jump Pad Chevron (canvas self-lit pad)
   const [cJump, jCtx] = makeCanvas(128);
   jCtx.fillStyle = '#091520';
   jCtx.fillRect(0, 0, 128, 128);
@@ -353,64 +199,88 @@ export function createProceduralMaterials(): TextureSet {
     jCtx.fill();
   }
 
-  const steelBump = toTex(bSteel, 1, 1, false);
-  const trimBump = toTex(bTrim, 1, 1, false);
-  const grateBump = toTex(bGrate, 2, 2, false);
-  const floorBump = toTex(bFloor, 1, 1, false);
-
   return {
-    steel: new THREE.MeshStandardMaterial({
-      map: toTex(cSteel, 1, 1),
-      bumpMap: steelBump,
-      bumpScale: 0.08,
-      roughness: 0.7,
-      metalness: 0.4,
+    steel: createPomMaterial({
+      albedoUrl: `${base}/steel/albedo.png${v}`,
+      normalUrl: `${base}/steel/normal.png${v}`,
+      ormUrl: `${base}/steel/orm.png${v}`,
+      depthUrl: `${base}/steel/depth.png${v}`,
+      flipY: true,
+      pomScale: 0.020,
+      pomClamp: 0.042,
+      aoMapIntensity: 0.72,
     }),
-    trim: new THREE.MeshStandardMaterial({
-      map: toTex(cTrim, 1, 1),
-      bumpMap: trimBump,
-      bumpScale: 0.09,
-      roughness: 0.56,
-      metalness: 0.52,
+    trim: createPomMaterial({
+      albedoUrl: `${base}/trim/albedo.png${v}`,
+      normalUrl: `${base}/trim/normal.png${v}`,
+      ormUrl: `${base}/trim/orm.png${v}`,
+      depthUrl: `${base}/trim/depth.png${v}`,
+      flipY: true,
+      pomScale: 0.022,
+      pomClamp: 0.042,
+      aoMapIntensity: 0.72,
     }),
-    hazard: new THREE.MeshStandardMaterial({
-      map: toTex(cHaz, 1, 1),
-      roughness: 0.68,
-      metalness: 0.25,
+    hazard: createPomMaterial({
+      albedoUrl: `${base}/hazard/albedo.png${v}`,
+      normalUrl: `${base}/hazard/normal.png${v}`,
+      ormUrl: `${base}/hazard/orm.png${v}`,
+      depthUrl: `${base}/hazard/depth.png${v}`,
+      flipY: true,
+      pomScale: 0.016,
+      pomClamp: 0.036,
+      aoMapIntensity: 0.68,
     }),
-    grate: new THREE.MeshStandardMaterial({
-      map: toTex(cGrate, 2, 2),
-      bumpMap: grateBump,
-      bumpScale: 0.12,
-      roughness: 0.46,
-      metalness: 0.72,
+    grate: createPomMaterial({
+      albedoUrl: `${base}/grate/albedo.png${v}`,
+      normalUrl: `${base}/grate/normal.png${v}`,
+      ormUrl: `${base}/grate/orm.png${v}`,
+      depthUrl: `${base}/grate/depth.png${v}`,
+      flipY: true,
+      repeat: [2, 2],
+      pomScale: 0.024,
+      pomClamp: 0.045,
+      aoMapIntensity: 0.78,
     }),
-    conduit: new THREE.MeshStandardMaterial({
-      map: toTex(cCond, 1, 1),
-      emissive: new THREE.Color(0x0088aa),
-      emissiveIntensity: 0.75,
-      roughness: 0.38,
+    conduit: createPomMaterial({
+      albedoUrl: `${base}/conduit/albedo.png${v}`,
+      normalUrl: `${base}/conduit/normal.png${v}`,
+      ormUrl: `${base}/conduit/orm.png${v}`,
+      depthUrl: `${base}/conduit/depth.png${v}`,
+      emissiveUrl: `${base}/conduit/emissive.png${v}`,
+      flipY: true,
+      pomScale: 0.020,
+      pomClamp: 0.042,
+      emissiveIntensity: 1.45,
     }),
-    floor: new THREE.MeshStandardMaterial({
-      map: toTex(cFloor, 1, 1),
-      bumpMap: floorBump,
-      bumpScale: 0.08,
-      roughness: 0.82,
-      metalness: 0.22,
+    floor: createPomMaterial({
+      albedoUrl: `${base}/floor/albedo.png${v}`,
+      normalUrl: `${base}/floor/normal.png${v}`,
+      ormUrl: `${base}/floor/orm.png${v}`,
+      depthUrl: `${base}/floor/depth.png${v}`,
+      flipY: true,
+      pomScale: 0.020,
+      pomClamp: 0.042,
+      aoMapIntensity: 0.72,
     }),
-    red: new THREE.MeshStandardMaterial({
-      map: toTex(cRed, 1, 1),
-      bumpMap: steelBump,
-      bumpScale: 0.07,
-      roughness: 0.62,
-      metalness: 0.38,
+    red: createPomMaterial({
+      albedoUrl: `${base}/red/albedo.png${v}`,
+      normalUrl: `${base}/steel/normal.png${v}`,
+      ormUrl: `${base}/steel/orm.png${v}`,
+      depthUrl: `${base}/steel/depth.png${v}`,
+      flipY: true,
+      pomScale: 0.018,
+      pomClamp: 0.040,
+      aoMapIntensity: 0.70,
     }),
-    blue: new THREE.MeshStandardMaterial({
-      map: toTex(cBlue, 1, 1),
-      bumpMap: steelBump,
-      bumpScale: 0.07,
-      roughness: 0.62,
-      metalness: 0.38,
+    blue: createPomMaterial({
+      albedoUrl: `${base}/blue/albedo.png${v}`,
+      normalUrl: `${base}/steel/normal.png${v}`,
+      ormUrl: `${base}/steel/orm.png${v}`,
+      depthUrl: `${base}/steel/depth.png${v}`,
+      flipY: true,
+      pomScale: 0.018,
+      pomClamp: 0.040,
+      aoMapIntensity: 0.70,
     }),
     jumpPad: new THREE.MeshBasicMaterial({ map: toTex(cJump, 1, 1) }),
   };

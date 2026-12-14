@@ -507,10 +507,12 @@ def build_trooper_parts() -> tuple[PartBuilder, list]:
         # Undersuit thigh + knee joint
         pb.add_cylinder((sx, 0.0, 0.92), (sx, 0.0, 0.48), 0.088, 0.072, "C", leg_w, segs=10)
         pb.add_cylinder((sx, 0.0, 0.48), (sx, 0.0, 0.10), 0.072, 0.060, "C", leg_w, segs=10)
-        # Contoured Thigh Cuisse (Front + Side)
+        # Contoured Thigh Cuisse + Hip Tasset + Side Pouches
         pb.add_plate((sx, -0.025, 0.72), (0.135, 0.13, 0.28), "A", leg_w, bevel=0.014, taper_top=1.12, arch_y=-0.015)
+        pb.add_plate((sx * 1.38, -0.02, 0.88), (0.04, 0.15, 0.14), "A", ("rigid", "Pelvis"), rot=(0.0, sx * -0.25, 0.0), bevel=0.008)
         pb.add_plate((sx * 1.32, 0.0, 0.72), (0.045, 0.11, 0.20), "F_LEATHER", leg_w, bevel=0.008)
-        # Kneecap (Hazard on Left per concept sheet!)
+        # Knee piston + Kneecap (Hazard on Left per concept sheet!)
+        pb.add_cylinder((sx * 1.15, 0.05, 0.62), (sx * 1.15, 0.05, 0.36), 0.016, 0.014, "E_STEEL", leg_w, segs=8)
         pb.add_plate((sx, -0.075, 0.48), (0.105, 0.065, 0.115), "B" if side == "L" else "A", leg_w, bevel=0.014, arch_y=-0.012)
         pb.add_cylinder((sx - 0.05, 0.0, 0.48), (sx + 0.05, 0.0, 0.48), 0.036, 0.036, "F_FLANGE", leg_w, segs=10)
         # Tapered Shin Greave
@@ -575,6 +577,8 @@ def build_trooper_parts() -> tuple[PartBuilder, list]:
     pb.add_plate((0.0, -0.138, 1.585), (0.11, 0.06, 0.075), "A", head_w, bevel=0.01)
     for sx in (-1.0, 1.0):
         pb.add_cylinder((sx * 0.065, -0.11, 1.585), (sx * 0.105, -0.15, 1.57), 0.036, 0.032, "F_FLANGE", head_w, segs=10)
+        # Helmet Ear Comm Pods
+        pb.add_cylinder((sx * 0.115, 0.01, 1.66), (sx * 0.148, 0.01, 1.66), 0.034, 0.028, "F_FLANGE", head_w, segs=10)
 
     # Arms & Braced Hazard Pauldrons + Weapon Rig
     # Left arm (bracing carbine), Right arm (firing carbine)
@@ -584,11 +588,14 @@ def build_trooper_parts() -> tuple[PartBuilder, list]:
         pb.add_plate((sx * 1.04, 0.0, 1.47), (0.16, 0.22, 0.16), "B", arm_w, rot=(0.0, sx * -0.38, 0.0), bevel=0.018, arch_z=0.025)
         pb.add_cylinder((sx * 0.92, 0.0, 1.44), (sx * 1.04, -0.04, 1.24), 0.068, 0.058, "C", arm_w, segs=10)
         pb.add_cylinder((sx * 0.92, 0.0, 1.44), (sx * 1.02, -0.02, 1.32), 0.074, 0.066, "A", arm_w, segs=10)
-        # Forearm bent forward holding carbine
+        # Forearm bent forward holding carbine + Wrist Tactical HUD + Articulated Grip Fingers
         hand_pt = (-0.06, -0.44, 1.21) if side == "L" else (-0.18, -0.28, 1.19)
         elbow_pt = (sx * 1.04, -0.04, 1.24)
         pb.add_cylinder(elbow_pt, hand_pt, 0.064, 0.054, "A", arm_w, segs=10, bevel=0.008)
+        if side == "L":
+            pb.add_plate((0.12, -0.26, 1.255), (0.045, 0.08, 0.022), "D_COIL", ("rigid", "Forearm_L"), bevel=0.004)
         pb.add_dome(hand_pt, (0.048, 0.055, 0.045), "F_LEATHER", ("rigid", f"Forearm_{side}"), u_segs=10, v_rings=6)
+        pb.add_plate((hand_pt[0], hand_pt[1] - 0.02, hand_pt[2] - 0.02), (0.04, 0.04, 0.03), "F_LEATHER", ("rigid", f"Forearm_{side}"), bevel=0.005)
 
     # Plasma Carbine aimed forward -Y on right hip/chest (rigid to Forearm_R)
     gun_w = ("rigid", "Forearm_R")
@@ -615,6 +622,8 @@ def build_shredder_parts() -> tuple[PartBuilder, list]:
         # Reverse calf sweeping back to ankle at (sx, 0.08, 0.24) then forward to foot
         pb.add_cylinder((sx, -0.12, 0.52), (sx, 0.08, 0.24), 0.065, 0.052, "A", leg_w, segs=10)
         pb.add_cylinder((sx, 0.08, 0.24), (sx, -0.02, 0.06), 0.050, 0.048, "E_STEEL", leg_w, segs=8)
+        # Knee piston strut + Flanged pivot
+        pb.add_cylinder((sx * 1.2, -0.04, 0.65), (sx * 1.2, -0.06, 0.36), 0.018, 0.014, "E_STEEL", leg_w, segs=8)
         pb.add_cylinder((sx - 0.055, -0.12, 0.52), (sx + 0.055, -0.12, 0.52), 0.042, 0.042, "F_FLANGE", leg_w, segs=10)
         # 3-Clawed Raptor Foot
         pb.add_plate((sx, -0.04, 0.05), (0.14, 0.16, 0.065), "F_TREAD", leg_w, bevel=0.008)
@@ -645,8 +654,10 @@ def build_shredder_parts() -> tuple[PartBuilder, list]:
             "A",
             spine_w,
         )
-    # Spiked Hunchback Collar + 4 Angled Booster Exhaust Chimneys
+    # Dorsal Spine Ridge Fins + 4 Angled Booster Exhaust Chimneys
     pb.add_dome((0.0, -0.12, 1.28), (0.28, 0.24, 0.18), "A", ("rigid", "Torso"), u_segs=14, v_rings=8)
+    for fi, (fy, fz) in enumerate(((0.08, 1.38), (0.14, 1.25), (0.16, 1.10))):
+        pb.add_spike((0.0, fy - 0.04, fz), (0.0, fy + 0.12, fz + 0.14 - fi * 0.02), 0.028, "E_STEEL", spine_w, segs=5)
     for sx in (-1.0, 1.0):
         for idx, (bz, bx) in enumerate(((1.38, 0.11), (1.28, 0.17))):
             base = (sx * bx, -0.02 + idx * 0.04, bz - 0.05)
@@ -655,10 +666,13 @@ def build_shredder_parts() -> tuple[PartBuilder, list]:
             pb.add_cylinder((top[0] * 0.96, top[1] - 0.02, top[2] - 0.02), top, 0.032, 0.034, "D_COIL", ("rigid", "Torso"), segs=8)
         pb.add_spike((sx * 0.06, -0.02, 1.42), (sx * 0.09, 0.14, 1.57), 0.032, "B", ("rigid", "Torso"))
 
-    # Armored Cyber-Skull + Hinged Jaw + 4 Glowing Red/Orange Optics
+    # Armored Cyber-Skull + Hinged Jaw + Mandible Fangs + 4 Glowing Red/Orange Optics
     head_w = ("rigid", "Head")
     pb.add_dome((0.0, -0.35, 1.26), (0.12, 0.145, 0.125), "A", head_w, u_segs=14, v_rings=8)
     pb.add_plate((0.0, -0.43, 1.18), (0.11, 0.09, 0.065), "E_STEEL", head_w, rot=(0.25, 0.0, 0.0), bevel=0.008)
+    for fx in (-0.042, 0.0, 0.042):
+        pb.add_spike((fx, -0.46, 1.205), (fx * 1.1, -0.48, 1.16), 0.010, "E_STEEL", head_w, segs=4)
+        pb.add_spike((fx, -0.46, 1.175), (fx * 1.1, -0.48, 1.22), 0.010, "E_STEEL", head_w, segs=4)
     for ex, ez, er in ((-0.05, 1.27, 0.022), (-0.028, 1.23, 0.016), (0.05, 1.27, 0.022), (0.028, 1.23, 0.016)):
         pb.add_dome((ex, -0.475, ez), (er, er, er), "D_VISOR", head_w, u_segs=8, v_rings=6)
     for sx in (-1.0, 1.0):
@@ -675,13 +689,17 @@ def build_shredder_parts() -> tuple[PartBuilder, list]:
         fore_w = ("rigid", f"Forearm_{side}")
         pb.add_plate((sx * 1.06, -0.34, 0.85), (0.11, 0.30, 0.11), "E_STEEL", fore_w, rot=(0.38, 0.0, 0.0), bevel=0.01)
         pb.add_plate((sx * 1.12, -0.34, 0.88), (0.04, 0.20, 0.055), "D_COIL", fore_w, rot=(0.38, 0.0, 0.0), bevel=0.005)
-        # Long Glowing Molten Chain-Blade Extending Forward & Down
+        # Long Glowing Molten Chain-Blade Extending Forward & Down + Mechanical 3-Finger Hand
         pb.add_plate((sx * 1.06, -0.58, 0.71), (0.035, 0.56, 0.095), "E_STEEL", fore_w, rot=(0.45, 0.0, 0.0), bevel=0.004)
+        pb.add_dome((sx * 0.96, -0.44, 0.78), (0.045, 0.052, 0.042), "A", fore_w, u_segs=8, v_rings=6)
+        for cf in (-0.02, 0.0, 0.02):
+            pb.add_spike((sx * 0.96, -0.47 + cf, 0.75), (sx * 0.96, -0.53 + cf, 0.67), 0.010, "E_STEEL", fore_w, segs=4)
         for ti in range(6):
             ft = (ti + 0.5) / 6.0
             ty = -0.38 - ft * 0.44
             tz = 0.78 - ft * 0.22
             pb.add_spike((sx * 1.06, ty, tz - 0.04), (sx * 1.06, ty - 0.04, tz - 0.11), 0.024, "D_COIL", fore_w, segs=4)
+            pb.add_spike((sx * 1.06, ty, tz + 0.04), (sx * 1.06, ty - 0.04, tz + 0.10), 0.020, "D_COIL", fore_w, segs=4)
 
     rig = build_humanoid_rig_data(
         0.78, 0.98, 1.24, 1.42, 0.29, 0.96, 0.82, 0.175, 0.52,
@@ -698,7 +716,10 @@ def build_bastion_parts() -> tuple[PartBuilder, list]:
     for side, sx in (("L", 0.255), ("R", -0.255)):
         leg_w = ("leg", side, 1.12, 0.60)
         pb.add_cylinder((sx, 0.0, 1.14), (sx, 0.0, 0.60), 0.145, 0.125, "C", leg_w, segs=12)
+        # Heavy Hip Tasset + Contoured Thigh Armor + Ankle Hydraulic Piston
+        pb.add_plate((sx * 1.22, -0.02, 1.06), (0.06, 0.24, 0.22), "A", ("rigid", "Pelvis"), rot=(0.0, sx * -0.22, 0.0), bevel=0.012)
         pb.add_plate((sx, -0.02, 0.90), (0.24, 0.25, 0.34), "A", leg_w, bevel=0.022, taper_top=1.12)
+        pb.add_cylinder((sx * 1.18, 0.10, 0.52), (sx * 1.18, 0.10, 0.16), 0.030, 0.026, "E_STEEL", leg_w, segs=8)
         # Hazard kneecap on Left leg
         pb.add_plate((sx, -0.14, 0.62), (0.20, 0.12, 0.18), "B" if side == "L" else "A", leg_w, bevel=0.018)
         pb.add_cylinder((sx - 0.10, 0.0, 0.62), (sx + 0.10, 0.0, 0.62), 0.068, 0.068, "F_FLANGE", leg_w, segs=12)
@@ -736,6 +757,9 @@ def build_bastion_parts() -> tuple[PartBuilder, list]:
     pb.add_dome((0.0, -0.04, 1.98), (0.14, 0.15, 0.15), "A", ("rigid", "Head"), u_segs=14, v_rings=8)
     pb.add_plate((0.0, -0.175, 1.96), (0.14, 0.055, 0.052), "D_VISOR", ("rigid", "Head"), bevel=0.006)
     pb.add_plate((0.0, 0.03, 2.08), (0.44, 0.38, 0.26), "A", ("rigid", "Torso"), bevel=0.022, arch_z=0.04)
+    # Shoulder Collar Headlamps
+    for hlx in (-0.28, 0.28):
+        pb.add_cylinder((hlx, -0.14, 1.98), (hlx, -0.22, 1.98), 0.042, 0.038, "D_VISOR", ("rigid", "Torso"), segs=10)
     for rx in (-0.13, 0.0, 0.13):
         pb.add_tube(
             [(rx, -0.18, 1.84), (rx, -0.25, 1.96), (rx, -0.20, 2.12), (rx, -0.04, 2.18)],
@@ -798,10 +822,13 @@ def build_wraith_parts() -> tuple[PartBuilder, list]:
     ):
         pb.add_dome((0.0, cy, cz), (rx, ry, rz), zone, core_w, u_segs=16, v_rings=9, rot=(-0.18 + i * 0.08, 0.0, 0.0))
 
-    # Beaked Faceplate + Void-Violet Cyclops Eye + Cyan Side Gill Vents + Rear Core
+    # Beaked Faceplate + Void-Violet Cyclops Eye + Optical Sub-Sensors + Cyan Side Gill Vents + Rear Core
     pb.add_plate((0.0, -0.34, 1.50), (0.24, 0.18, 0.28), "A", core_w, rot=(0.24, 0.0, 0.0), bevel=0.016, taper_top=1.35)
     pb.add_cylinder((0.0, -0.40, 1.54), (0.0, -0.43, 1.54), 0.072, 0.065, "F_FLANGE", core_w, segs=14)
     pb.add_dome((0.0, -0.435, 1.54), (0.046, 0.032, 0.046), "D_VISOR", core_w, u_segs=12, v_rings=8)
+    for ox in (-0.075, 0.075):
+        pb.add_dome((ox, -0.40, 1.46), (0.018, 0.018, 0.018), "D_VISOR", core_w, u_segs=8, v_rings=6)
+    pb.add_plate((0.0, 0.08, 1.80), (0.12, 0.42, 0.075), "E_STEEL", core_w, rot=(-0.15, 0.0, 0.0), bevel=0.01)
     pb.add_cylinder((0.0, 0.36, 1.54), (0.0, 0.42, 1.54), 0.085, 0.085, "D_COIL", core_w, segs=14)
     for sx in (-1.0, 1.0):
         for gz in (1.42, 1.48, 1.54):
@@ -817,9 +844,11 @@ def build_wraith_parts() -> tuple[PartBuilder, list]:
         pb.add_cylinder((px, py, pz - 0.075), (px, py, pz - 0.02), 0.16, 0.16, "D_COIL", dw, segs=14)
         pb.add_tube([(px * 0.55, py, 1.42), (px * 0.90, py, pz + 0.04)], 0.045, "E_STEEL", core_w if bname == "Core" else dw)
 
-    # Underslung Split-Barrel Void Rail Beam Accelerator + Dorsal Targeting Scope
+    # Underslung Split-Barrel Void Rail Beam Accelerator + Prongs + Dorsal Targeting Scope
     can_w = ("rigid", "Cannon")
     pb.add_plate((0.0, -0.44, 1.04), (0.14, 0.88, 0.16), "E_STEEL", can_w, bevel=0.014)
+    for pz in (-0.045, 0.045):
+        pb.add_plate((0.0, -0.96, 1.04 + pz), (0.08, 0.24, 0.042), "E_STEEL", can_w, bevel=0.006)
     pb.add_plate((0.0, -0.54, 1.04), (0.085, 0.64, 0.075), "D_COIL", can_w, bevel=0.006)
     pb.add_plate((0.0, -0.34, 1.18), (0.07, 0.26, 0.075), "E_KNURL", can_w, bevel=0.008)
     pb.add_cylinder((0.0, 0.0, 1.24), (0.0, -0.04, 1.10), 0.075, 0.068, "F_FLANGE", core_w, segs=12)
@@ -902,6 +931,8 @@ def build_gladiator_parts() -> tuple[PartBuilder, list]:
         spine_w,
     )
     pb.add_plate((0.0, -0.01, 0.97), (0.33, 0.25, 0.14), "B_PRIMARY", ("rigid", "Pelvis"), bevel=0.018, taper_top=0.84)
+    for tx in (-0.19, 0.19):
+        pb.add_plate((tx, -0.02, 0.90), (0.045, 0.18, 0.16), "B_PRIMARY", ("rigid", "Pelvis"), rot=(0.0, tx * -0.9, 0.0), bevel=0.01)
     pb.add_plate((0.0, 0.0, 1.03), (0.37, 0.27, 0.065), "F_LEATHER", ("rigid", "Pelvis"), bevel=0.01)
     for px in (-0.13, 0.13):
         pb.add_plate((px, -0.15, 1.02), (0.075, 0.06, 0.10), "F_LEATHER", ("rigid", "Pelvis"), bevel=0.008)
@@ -929,7 +960,9 @@ def build_gladiator_parts() -> tuple[PartBuilder, list]:
     pb.add_cylinder((0.0, 0.0, 1.51), (0.0, 0.0, 1.66), 0.088, 0.080, "C", spine_w, segs=12)
     pb.add_plate((0.0, 0.0, 1.55), (0.24, 0.22, 0.075), "A", spine_w, bevel=0.016)
     pb.add_dome((0.0, 0.01, 1.71), (0.135, 0.150, 0.155), "A", head_w, u_segs=16, v_rings=10, flatten_bottom=True)
-    # Mohawk Crest
+    # Corinthian Cheek Guards & Mohawk Crest
+    for cgx in (-0.105, 0.105):
+        pb.add_plate((cgx, -0.095, 1.66), (0.045, 0.095, 0.095), "A", head_w, rot=(0.0, cgx * 0.8, 0.0), bevel=0.006)
     pb.add_plate((0.0, 0.02, 1.87), (0.042, 0.25, 0.11), "B_PRIMARY", head_w, bevel=0.008)
     for sz, sy in ((1.92, -0.05), (1.93, 0.02), (1.90, 0.09)):
         pb.add_spike((0.0, sy, sz - 0.02), (0.0, sy + 0.01, sz + 0.07), 0.018, "A", head_w)
@@ -1078,41 +1111,60 @@ def add_pose_animations(arm_obj: bpy.types.Object, arch_id: str, is_wraith: bool
                 36: {"Pelvis": {"loc": (0.0, 0.0, 0.0)}, "Torso": {"rot": (0.03, 0.0, 0.0)}, "Head": {"rot": (-0.02, 0.0, 0.0)}},
             },
         )
-        # Run: aggressive forward-leaning sprint / heavy stride
-        stride = 0.72 if melee_shredder else 0.56
-        knee = 0.62 if melee_shredder else 0.45
+        # Smooth 5-keyframe Run Cycle with hip/torso counter-twist & foot clearance
+        stride = 0.74 if melee_shredder else 0.58
+        knee = 0.68 if melee_shredder else 0.48
         record_clip(
             "run",
             {
                 1: {
-                    "Pelvis": {"loc": (0.0, 0.0, 0.02)},
-                    "Torso": {"rot": (0.16, 0.0, -0.08)},
+                    "Pelvis": {"loc": (0.0, 0.0, 0.03), "rot": (0.04, 0.0, -0.05)},
+                    "Torso": {"rot": (0.18, 0.0, -0.10)},
+                    "Head": {"rot": (-0.08, 0.0, 0.10)},
                     "Leg_L": {"rot": (stride, 0.0, 0.0)},
-                    "Shin_L": {"rot": (-knee * 0.35, 0.0, 0.0)},
+                    "Shin_L": {"rot": (-knee * 0.25, 0.0, 0.0)},
                     "Leg_R": {"rot": (-stride, 0.0, 0.0)},
                     "Shin_R": {"rot": (-knee, 0.0, 0.0)},
-                    "Arm_L": {"rot": (-0.32, 0.0, 0.0)},
-                    "Arm_R": {"rot": (0.35, 0.0, 0.0)},
+                    "Arm_L": {"rot": (-0.36, 0.0, 0.0)},
+                    "Arm_R": {"rot": (0.38, 0.0, 0.0)},
                 },
-                10: {
-                    "Pelvis": {"loc": (0.0, 0.0, -0.04)},
-                    "Torso": {"rot": (0.18, 0.0, 0.08)},
+                6: {
+                    "Pelvis": {"loc": (0.0, 0.0, -0.05), "rot": (0.02, 0.0, 0.0)},
+                    "Torso": {"rot": (0.20, 0.0, 0.0)},
+                    "Leg_L": {"rot": (0.10, 0.0, 0.0)},
+                    "Shin_L": {"rot": (-knee * 0.35, 0.0, 0.0)},
+                    "Leg_R": {"rot": (0.20, 0.0, 0.0)},
+                    "Shin_R": {"rot": (-knee * 1.15, 0.0, 0.0)},
+                },
+                11: {
+                    "Pelvis": {"loc": (0.0, 0.0, 0.03), "rot": (0.04, 0.0, 0.05)},
+                    "Torso": {"rot": (0.18, 0.0, 0.10)},
+                    "Head": {"rot": (-0.08, 0.0, -0.10)},
                     "Leg_L": {"rot": (-stride, 0.0, 0.0)},
                     "Shin_L": {"rot": (-knee, 0.0, 0.0)},
                     "Leg_R": {"rot": (stride, 0.0, 0.0)},
-                    "Shin_R": {"rot": (-knee * 0.35, 0.0, 0.0)},
-                    "Arm_L": {"rot": (0.35, 0.0, 0.0)},
-                    "Arm_R": {"rot": (-0.32, 0.0, 0.0)},
+                    "Shin_R": {"rot": (-knee * 0.25, 0.0, 0.0)},
+                    "Arm_L": {"rot": (0.38, 0.0, 0.0)},
+                    "Arm_R": {"rot": (-0.36, 0.0, 0.0)},
                 },
-                20: {
-                    "Pelvis": {"loc": (0.0, 0.0, 0.02)},
-                    "Torso": {"rot": (0.16, 0.0, -0.08)},
+                16: {
+                    "Pelvis": {"loc": (0.0, 0.0, -0.05), "rot": (0.02, 0.0, 0.0)},
+                    "Torso": {"rot": (0.20, 0.0, 0.0)},
+                    "Leg_L": {"rot": (0.20, 0.0, 0.0)},
+                    "Shin_L": {"rot": (-knee * 1.15, 0.0, 0.0)},
+                    "Leg_R": {"rot": (0.10, 0.0, 0.0)},
+                    "Shin_R": {"rot": (-knee * 0.35, 0.0, 0.0)},
+                },
+                21: {
+                    "Pelvis": {"loc": (0.0, 0.0, 0.03), "rot": (0.04, 0.0, -0.05)},
+                    "Torso": {"rot": (0.18, 0.0, -0.10)},
+                    "Head": {"rot": (-0.08, 0.0, 0.10)},
                     "Leg_L": {"rot": (stride, 0.0, 0.0)},
-                    "Shin_L": {"rot": (-knee * 0.35, 0.0, 0.0)},
+                    "Shin_L": {"rot": (-knee * 0.25, 0.0, 0.0)},
                     "Leg_R": {"rot": (-stride, 0.0, 0.0)},
                     "Shin_R": {"rot": (-knee, 0.0, 0.0)},
-                    "Arm_L": {"rot": (-0.32, 0.0, 0.0)},
-                    "Arm_R": {"rot": (0.35, 0.0, 0.0)},
+                    "Arm_L": {"rot": (-0.36, 0.0, 0.0)},
+                    "Arm_R": {"rot": (0.38, 0.0, 0.0)},
                 },
             },
         )

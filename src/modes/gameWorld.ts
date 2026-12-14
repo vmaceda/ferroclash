@@ -4,6 +4,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { setGlobalPomQuality } from '../engine/pomMaterial';
 import { soundEngine, TauntVoice } from '../engine/audio';
 import { InputManager, InputState } from '../engine/input';
 import { raycastBlocks } from '../engine/physics';
@@ -18,7 +19,7 @@ import {
   ScoreEntry,
   Team,
 } from '../engine/types';
-import { BotEntity, setEnemyQualityTier } from '../entities/bot';
+import { BotEntity } from '../entities/bot';
 import { GoreSystem } from '../entities/gore';
 import { Player } from '../entities/player';
 import { buildBakedAOLevelGroup } from '../procgen/aoMesh';
@@ -224,7 +225,7 @@ export class GameWorld {
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
-    setEnemyQualityTier(this.settings.quality);
+    setGlobalPomQuality(this.settings.quality);
     this.bloomPass.enabled = cfg.bloom;
     this.bloomPass.resolution.set(w * pr * cfg.bloomScale, h * pr * cfg.bloomScale);
   }
@@ -329,7 +330,7 @@ export class GameWorld {
   private loadArenaKit(): void {
     const loader = new GLTFLoader();
     loader.load(
-      './models/arena_kit.glb?v=20261213_1',
+      './models/arena_kit.glb?v=20261214_2',
       (gltf) => {
         const names = [
           'arena_brutalist_arch',
@@ -348,6 +349,18 @@ export class GameWorld {
         for (const n of names) {
           const node = gltf.scene.getObjectByName(n);
           if (node) {
+            node.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                const m = Array.isArray(child.material) ? child.material[0] : child.material;
+                const mName = (m?.name || '').toLowerCase();
+                if (mName.includes('concrete')) child.material = this.materials.floor;
+                else if (mName.includes('hazard')) child.material = this.materials.hazard;
+                else if (mName.includes('brass')) child.material = this.materials.trim;
+                else if (mName.includes('gunmetal') || mName.includes('darkiron')) {
+                  child.material = this.materials.steel;
+                }
+              }
+            });
             this.arenaKitTemplates.set(n, node);
           }
         }

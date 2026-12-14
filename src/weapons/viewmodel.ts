@@ -1,8 +1,28 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createPomMaterial } from '../engine/pomMaterial';
 import { WeaponId } from '../engine/types';
 import { WEAPONS } from './weapons';
 import { getWeaponSpriteTexture } from './weaponSprites';
+
+let cachedWeaponPomMat: THREE.MeshStandardMaterial | null = null;
+function getWeaponPomMaterial(): THREE.MeshStandardMaterial {
+  if (cachedWeaponPomMat) return cachedWeaponPomMat;
+  const v = '?v=20261214_1';
+  cachedWeaponPomMat = createPomMaterial({
+    albedoUrl: `./textures/weapons/albedo.png${v}`,
+    normalUrl: `./textures/weapons/normal.png${v}`,
+    ormUrl: `./textures/weapons/orm.png${v}`,
+    depthUrl: `./textures/weapons/depth.png${v}`,
+    emissiveUrl: `./textures/weapons/emissive.png${v}`,
+    flipY: false,
+    pomScale: 0.009,
+    pomClamp: 0.0065,
+    aoMapIntensity: 0.72,
+    emissiveIntensity: 1.5,
+  });
+  return cachedWeaponPomMat;
+}
 
 export class WeaponViewmodel {
   public group = new THREE.Group();
@@ -115,9 +135,10 @@ export class WeaponViewmodel {
   private loadWeaponsModel(): void {
     const loader = new GLTFLoader();
     loader.load(
-      './models/weapons.glb?v=20261213_3',
+      './models/weapons.glb?v=20261214_5',
       (gltf) => {
         const root = gltf.scene;
+        const pomMat = getWeaponPomMaterial();
         const ids: WeaponId[] = ['hydra', 'shredder', 'prism', 'cleaver', 'sludge', 'railgun', 'singularity'];
         for (const id of ids) {
           const node = root.getObjectByName(`weapon_${id}`);
@@ -129,6 +150,11 @@ export class WeaponViewmodel {
             node.traverse((child) => {
               if (child instanceof THREE.Mesh) {
                 child.frustumCulled = false;
+                const origMat = Array.isArray(child.material) ? child.material[0] : child.material;
+                const matName = (origMat?.name || '').toLowerCase();
+                if (!/(emissive|glass|blackhole)/.test(matName)) {
+                  child.material = pomMat;
+                }
               }
             });
             if (id === 'hydra') {

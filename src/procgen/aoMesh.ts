@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clonePomMaterial } from '../engine/pomMaterial';
 import { AABB } from '../engine/types';
 import { ArenaTheme } from './themes';
 import { TextureSet } from './textures';
@@ -193,14 +194,13 @@ export function buildBakedAOLevelGroup(
     geo.setIndex(b.index);
 
     const baseMat = materials[matKey];
-    const cloned = baseMat.clone();
+    const cloned = clonePomMaterial(baseMat);
     if ('vertexColors' in cloned) {
       (cloned as THREE.MeshStandardMaterial).vertexColors = true;
     }
     if (matKey === 'conduit' && cloned instanceof THREE.MeshStandardMaterial) {
-      cloned.emissiveMap = cloned.map;
       cloned.emissive.setHex(theme.accent);
-      cloned.emissiveIntensity = 0.85;
+      cloned.emissiveIntensity = 1.45;
     }
     const mesh = new THREE.Mesh(geo, cloned);
     group.add(mesh);
