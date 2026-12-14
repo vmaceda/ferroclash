@@ -91,10 +91,75 @@ export interface ArenaProp {
   scale?: THREE.Vector3;
 }
 
+export type StageMutatorId =
+  | 'none'
+  | 'low_gravity'
+  | 'turbo_overdrive'
+  | 'volatile_magma'
+  | 'vampiric_frenzy'
+  | 'overcharged_pickups'
+  | 'armored_elites';
+
+export type MutatorPreference = 'auto' | StageMutatorId;
+
+export interface MovingLift {
+  id: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  thickness: number;
+  minY: number;
+  maxY: number;
+  speed: number;
+  phase: number;
+  currentY: number;
+  prevY: number;
+  blockIndex: number;
+  mesh?: THREE.Mesh;
+}
+
+export interface PulsingVent {
+  id: string;
+  position: THREE.Vector3;
+  radius: number;
+  period: number;
+  phase: number;
+  telegraphDuration: number;
+  activeDuration: number;
+  damageCooldown?: number;
+  mesh?: THREE.Group;
+  ringMesh?: THREE.Mesh;
+  jetMesh?: THREE.Mesh;
+}
+
+export interface EncounterHub {
+  id: string;
+  index: number;
+  roomType: string;
+  center: THREE.Vector3;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  floorY: number;
+  doorBlockIndex?: number;
+  doorPos?: THREE.Vector3;
+  doorRotY?: number;
+  doorWidth?: number;
+  doorMesh?: THREE.Mesh;
+  spawnPoints: THREE.Vector3[];
+  state: 'pending' | 'locked' | 'cleared';
+  wavesTotal: number;
+  wavesSpawned: number;
+  isBossHub?: boolean;
+}
+
 export interface LevelData {
   seed: string;
   mode: GameModeType;
   stageNumber: number;
+  layoutId: string;
   blocks: AABB[];
   jumpPads: JumpPad[];
   teleporters: Teleporter[];
@@ -103,6 +168,9 @@ export interface LevelData {
   spawns: SpawnPoint[];
   hazardPits: HazardPit[];
   props: ArenaProp[];
+  movingLifts: MovingLift[];
+  pulsingVents: PulsingVent[];
+  encounterHubs: EncounterHub[];
   redFlagPos?: THREE.Vector3;
   blueFlagPos?: THREE.Vector3;
   extractionPos?: THREE.Vector3;
@@ -123,6 +191,7 @@ export interface GameSettings {
   lookAssistStrength: number; // 0..1
   sfxVolume: number;
   musicVolume: number;
+  mutatorPreference: MutatorPreference;
 }
 
 export interface Augment {

@@ -16,7 +16,8 @@ export type ProjectileKind =
   | 'sludge'
   | 'sludge_mega'
   | 'singularity'
-  | 'enemy_bolt';
+  | 'enemy_bolt'
+  | 'enemy_mortar';
 
 export interface SpiralParams {
   baseDir: THREE.Vector3;
@@ -101,7 +102,13 @@ export interface DamageableTarget {
   headPos: THREE.Vector3;
   radius: number;
   height: number;
-  applyDamage: (amount: number, knockback: THREE.Vector3, ownerId: string, weaponLabel: string) => void;
+  applyDamage: (
+    amount: number,
+    knockback: THREE.Vector3,
+    ownerId: string,
+    weaponLabel: string,
+    attackerPos?: THREE.Vector3
+  ) => void;
   applyPull?: (velDelta: THREE.Vector3) => void;
 }
 
@@ -169,8 +176,8 @@ export class ProjectileSystem {
       case 'rocket':
         color = 0xff5a1f;
         size = 0.25;
-        damage = 75 * damageMult;
-        splashRadius = 5.4 * splashMult;
+        damage = 82 * damageMult;
+        splashRadius = 5.6 * splashMult;
         break;
       case 'micro_rocket':
         color = 0xff7a2f;
@@ -203,9 +210,9 @@ export class ProjectileSystem {
       case 'cleaver':
         color = 0xe2e8f0;
         size = 0.28;
-        damage = 42 * damageMult;
-        bouncesLeft = 5;
-        life = 3.5;
+        damage = 52 * damageMult;
+        bouncesLeft = 6;
+        life = 3.8;
         break;
       case 'cleaver_exp':
         color = 0xf97316;
@@ -232,15 +239,23 @@ export class ProjectileSystem {
       case 'singularity':
         color = 0xec4899;
         size = 0.56;
-        damage = 140 * damageMult;
-        splashRadius = 9.8 * splashMult;
+        damage = 210 * damageMult;
+        splashRadius = 10.2 * splashMult;
         life = 2.6;
         break;
       case 'enemy_bolt':
         color = 0xff3344;
         size = 0.2;
-        damage = 14;
+        damage = 14 * damageMult;
         life = 3.0;
+        break;
+      case 'enemy_mortar':
+        color = 0x4ade80;
+        size = 0.28;
+        damage = 22 * damageMult;
+        splashRadius = 3.6 * splashMult;
+        gravity = 16;
+        life = 3.4;
         break;
     }
 
@@ -447,7 +462,7 @@ export class ProjectileSystem {
         const isHeadshot = closest.y >= t.headPos.y - 0.25;
         const finalDmg = pierce && isHeadshot ? damage * 2.5 : damage;
         const wasAlive = t.alive;
-        t.applyDamage(finalDmg, dir.clone().multiplyScalar(knockback), ownerId, weaponLabel);
+        t.applyDamage(finalDmg, dir.clone().multiplyScalar(knockback), ownerId, weaponLabel, origin);
         this.gore.spawnBloodSpray(closest, isHeadshot ? 14 : 7);
         hitEnemy = true;
         if (pierce && isHeadshot) headshot = true;
@@ -568,8 +583,8 @@ export class ProjectileSystem {
         dir.normalize();
         dir.y = Math.max(dir.y, 0.45);
         dir.normalize();
-        const kb = dir.multiplyScalar((isSelf ? 16 : 18) * falloff);
-        t.applyDamage(dmg, kb, ownerId, weaponLabel);
+        const kb = dir.multiplyScalar((isSelf ? 18 : 19) * falloff);
+        t.applyDamage(dmg, kb, ownerId, weaponLabel, pos);
       }
     }
   }
@@ -781,7 +796,7 @@ export class ProjectileSystem {
           } else {
             soundEngine.playProjectileHit(p.kind, p.pos);
             const kb = p.vel.clone().normalize().multiplyScalar(8);
-            t.applyDamage(p.damage, kb, p.ownerId, p.weaponLabel);
+            t.applyDamage(p.damage, kb, p.ownerId, p.weaponLabel, p.pos);
             this.gore.spawnBloodSpray(p.pos, 8);
           }
           hitTarget = true;
@@ -882,7 +897,7 @@ export class ProjectileSystem {
           if (!t.alive || t.id === pool.ownerId) continue;
           if (pool.ownerTeam !== 'none' && t.team === pool.ownerTeam) continue;
           if (t.pos.distanceTo(pool.pos) < pool.radius + t.radius) {
-            t.applyDamage(9, new THREE.Vector3(0, 1, 0), pool.ownerId, 'Caustic Sludge');
+            t.applyDamage(9, new THREE.Vector3(0, 1, 0), pool.ownerId, 'Caustic Sludge', pool.pos);
           }
         }
       }

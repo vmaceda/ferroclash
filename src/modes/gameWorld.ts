@@ -17,13 +17,15 @@ import {
   LevelData,
   QualityTier,
   ScoreEntry,
+  StageMutatorId,
   Team,
 } from '../engine/types';
-import { BotEntity } from '../entities/bot';
+import { BotAttackKind, BotEntity } from '../entities/bot';
 import { GoreSystem } from '../entities/gore';
 import { Player } from '../entities/player';
 import { buildBakedAOLevelGroup } from '../procgen/aoMesh';
 import { generateLevel } from '../procgen/levels';
+import { pickStageMutator, StageMutatorDef } from '../procgen/mutators';
 import { ArchetypeId, getPickupTexture } from '../procgen/sprites';
 import { createLavaMaterial, createProceduralMaterials, createSkyboxTexture, TextureSet } from '../procgen/textures';
 import { ArenaTheme, pickTheme } from '../procgen/themes';
@@ -90,14 +92,24 @@ export interface HUDState {
   blueScore: number;
   fragLimit: number;
   carryingFlag: Team;
-  hitMarker: number; // 0 none, 1 hit, 2 kill
+  hitMarker: number; // 0 none, 1 hit, 2 kill, 3 crit
   damageFlash: number;
+  damageDirAngle: number;
+  damageDirAlpha: number;
+  invulnActive: boolean;
+  mutatorName: string;
+  mutatorDesc: string;
+  themeName: string;
+  hubProgress: string;
+  boss: { name: string; health: number; maxHealth: number; phase2: boolean } | null;
   killFeed: KillFeedEntry[];
   scores: ScoreEntry[];
   announcement: string;
   matchOver: boolean;
   winnerText: string;
   stageCleared: boolean;
+  stageWon: boolean;
+  pendingAugmentPicks: number;
   usingGamepad: boolean;
   usingTouch: boolean;
 }
@@ -130,7 +142,25 @@ export class GameWorld {
   public matchOver = false;
   public winnerText = '';
   public stageCleared = false;
+  public stageWon = false;
+  public pendingAugmentPicks = 0;
   public paused = false;
+
+  private activeMutator: StageMutatorDef = pickStageMutator('IRON-99', 1, 'auto');
+  private lastThemeId?: string;
+  private lastLayoutId?: string;
+  private lastMutatorId?: StageMutatorId;
+  private bossPhase2MinionsSpawned = false;
+  private liftMeshes: THREE.Mesh[] = [];
+  private ventMeshes: THREE.Mesh[] = [];
+  private barrierMeshes: { mesh: THREE.Mesh; hubIdx: number }[] = [];
+  private killShards: {
+    mesh: THREE.Mesh;
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    kind: 'health' | 'armor' | 'ammo';
+    life: number;
+  }[] = [];
 
   private redFlagMesh?: THREE.Mesh;
   private blueFlagMesh?: THREE.Mesh;
@@ -259,6 +289,9 @@ export class GameWorld {
     this.matchOver = false;
     this.winnerText = '';
     this.stageCleared = false;
+    this.stageWon = false;
+    this.pendingAugmentPicks = 0;
+    this.bossPhase2MinionsSpawned = false;
     this.firstBloodDone = false;
     this.killFeed = [];
     if (stage === 1) {
@@ -566,9 +599,16 @@ export class GameWorld {
     this.blueFlagDroppedPos = null;
 
     this.animatedPrisms = [];
+    this.liftMeshes = [];
+    this.ventMeshes = [];
+    this.barrierMeshes = [];
+    this.killShards = [];
     this.playerLavaCooldown = 0;
     this.botLavaCooldowns.clear();
-    this.theme = pickTheme(this.seed, this.stage);
+    this.theme = pickTheme(this.seed, this.stage, this.lastThemeId);
+    this.lastThemeId = this.theme.id;
+    this.activeMutator = pickStageMutator(this.seed, this.stage, this.settings.mutatorPreference, this.lastMutatorId);
+    this.lastMutatorId = this.activeMutator.id;
     this.scene.background = new THREE.Color(this.theme.sky);
     this.scene.fog = new THREE.FogExp2(this.theme.fog, this.theme.fogDensity);
     this.hemiLight.color.setHex(this.theme.ambientSky);
@@ -589,11 +629,64 @@ export class GameWorld {
     skyDome.userData.disposeMap = true;
     this.levelGroup.add(skyDome);
 
-    this.level = generateLevel(this.mode, this.seed, this.stage);
+    this.level = generateLevel(this.mode, this.seed, this.stage, this.lastLayoutId);
+    this.lastLayoutId = this.level.layoutId;
 
-    // Build tessellated 3D geometry with baked per-vertex AO
-    const aoGroup = buildBakedAOLevelGroup(this.level.blocks, this.materials, this.theme);
+    // Exclude moving-lift blocks from static AO mesh so dynamic lift meshes render cleanly
+    const liftIndices = new Set(this.level.movingLifts.map((l) => l.blockIndex));
+    const staticBlocks = this.level.blocks.map((b, idx) =>
+      liftIndices.has(idx)
+        ? { ...b, minY: -1000, maxY: -999, minX: 0, maxX: 0.1, minZ: 0, maxZ: 0.1 }
+        : b
+    );
+    const aoGroup = buildBakedAOLevelGroup(staticBlocks, this.materials, this.theme);
     this.levelGroup.add(aoGroup);
+
+    // Dynamic Moving Hydraulic Lifts
+    for (const lift of this.level.movingLifts) {
+      const b = this.level.blocks[lift.blockIndex];
+      const w = b.maxX - b.minX;
+      const h = b.maxY - b.minY;
+      const d = b.maxZ - b.minZ;
+      const liftMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.materials.hazard);
+      liftMesh.position.set((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minZ + b.maxZ) * 0.5);
+      liftMesh.userData.isSharedMaterial = true;
+      this.levelGroup.add(liftMesh);
+      this.liftMeshes.push(liftMesh);
+    }
+
+    // Pulsing Floor Vents (telegraphed thermal updrafts)
+    for (const vent of this.level.pulsingVents) {
+      const ventMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(vent.radius * 0.85, vent.radius, 0.24, 16),
+        new THREE.MeshBasicMaterial({ color: this.theme.accent, transparent: true, opacity: 0.75 })
+      );
+      ventMesh.position.set(vent.position.x, vent.position.y + 0.12, vent.position.z);
+      this.levelGroup.add(ventMesh);
+      this.ventMeshes.push(ventMesh);
+    }
+
+    // Gauntlet Energy Lockdown Barriers
+    for (let i = 0; i < this.level.encounterHubs.length; i++) {
+      const hub = this.level.encounterHubs[i];
+      if (hub.doorBlockIndex === undefined) continue;
+      const b = this.level.blocks[hub.doorBlockIndex];
+      const w = Math.max(2, b.maxX - b.minX);
+      const d = Math.max(0.4, b.maxZ - b.minZ);
+      const barrierMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(w, 8.5, d),
+        new THREE.MeshBasicMaterial({
+          color: 0xff3b1f,
+          transparent: true,
+          opacity: 0.38,
+          side: THREE.DoubleSide,
+        })
+      );
+      barrierMesh.position.set((b.minX + b.maxX) * 0.5, hub.floorY + 4.25, (b.minZ + b.maxZ) * 0.5);
+      barrierMesh.visible = false;
+      this.levelGroup.add(barrierMesh);
+      this.barrierMeshes.push({ mesh: barrierMesh, hubIdx: i });
+    }
 
     // Glowing Molten Lava Hazard Pits
     for (const pit of this.level.hazardPits) {
@@ -665,48 +758,189 @@ export class GameWorld {
     const playerTeam: Team = this.mode === 'ctf' ? 'blue' : 'none';
     const pSpawn =
       this.level.spawns.find((s) => s.team === playerTeam) ?? this.level.spawns[0];
-    this.player.resetForSpawn(pSpawn.position, pSpawn.yaw, playerTeam);
+    this.player.resetForSpawn(
+      pSpawn.position,
+      pSpawn.yaw,
+      playerTeam,
+      this.mode === 'gauntlet' ? 0 : 1.5
+    );
     this.viewmodel.setWeapon(this.player.currentWeapon);
 
     // Spawn Enemies or Bots
     if (this.mode === 'gauntlet') {
-      const archetypes: ArchetypeId[] = ['trooper', 'shredder', 'bastion', 'wraith'];
-      const count = 8 + this.stage * 4;
-      for (let i = 0; i < count; i++) {
-        const wp = this.level.waypoints[Math.min(this.level.waypoints.length - 1, 1 + (i % Math.max(1, this.level.waypoints.length - 1)))];
-        const arch = archetypes[(i + this.stage) % archetypes.length];
-        const bot = new BotEntity(`enemy_${i}`, arch.toUpperCase(), arch, 'red', false, this.scene);
-        const offset = new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6);
-        bot.spawnAt(wp.position.clone().add(offset));
-        this.bots.push(bot);
+      if (this.level.encounterHubs.length > 0) {
+        // Entry hub spawns wave without locking the exit so player can push forward
+        this.spawnGauntletHubWave(0, false);
+      } else {
+        const archetypes: ArchetypeId[] = ['trooper', 'shredder', 'bastion', 'wraith'];
+        const count = 8 + this.stage * 4;
+        for (let i = 0; i < count; i++) {
+          const wp =
+            this.level.waypoints[
+              Math.min(
+                this.level.waypoints.length - 1,
+                1 + (i % Math.max(1, this.level.waypoints.length - 1))
+              )
+            ];
+          const arch = archetypes[(i + this.stage) % archetypes.length];
+          const bot = new BotEntity(`enemy_${i}`, arch.toUpperCase(), arch, 'red', false, this.scene);
+          bot.maxHealth = Math.round(bot.maxHealth * this.activeMutator.enemyHpMult);
+          const offset = new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6);
+          bot.spawnAt(wp.position.clone().add(offset));
+          this.bots.push(bot);
+        }
       }
-      this.showAnnouncement(`STAGE ${this.stage} — ELIMINATE HOSTILES`);
+      const mutNote = this.activeMutator.id !== 'none' ? ` — ${this.activeMutator.name}` : '';
+      this.showAnnouncement(`STAGE ${this.stage}: ${this.theme.name}${mutNote}`);
     } else if (this.mode === 'deathmatch') {
       const names = ['KHORN', 'VALKYR', 'SLAG-9', 'REAPER', 'VORTEX', 'IRONCLAD'];
       const archs: ArchetypeId[] = ['gladiator_red', 'gladiator_gold', 'gladiator_blue', 'bastion'];
       for (let i = 0; i < 6; i++) {
         const sp = this.level.spawns[i % this.level.spawns.length];
         const bot = new BotEntity(`bot_${i}`, names[i], archs[i % archs.length], 'none', true, this.scene);
-        bot.spawnAt(sp.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3)), sp.yaw);
+        bot.maxHealth = Math.round(bot.maxHealth * this.activeMutator.enemyHpMult);
+        bot.spawnAt(
+          sp.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3)),
+          sp.yaw
+        );
         this.bots.push(bot);
       }
-      this.showAnnouncement('DEATHMATCH — 25 FRAGS TO WIN');
+      const mutNote = this.activeMutator.id !== 'none' ? ` [${this.activeMutator.name}]` : '';
+      this.showAnnouncement(`DEATHMATCH STAGE ${this.stage} — ${this.fragLimit} FRAGS${mutNote}`);
     } else if (this.mode === 'ctf') {
       const redNames = ['RED-APEX', 'RED-FANG', 'RED-MAUL'];
       const blueNames = ['BLUE-AEGIS', 'BLUE-BOLT'];
       for (let i = 0; i < 3; i++) {
         const sp = this.level.spawns.filter((s) => s.team === 'red')[i % 3];
         const bot = new BotEntity(`red_${i}`, redNames[i], 'gladiator_red', 'red', true, this.scene);
+        bot.maxHealth = Math.round(bot.maxHealth * this.activeMutator.enemyHpMult);
         bot.spawnAt(sp.position, sp.yaw);
         this.bots.push(bot);
       }
       for (let i = 0; i < 2; i++) {
         const sp = this.level.spawns.filter((s) => s.team === 'blue')[i % 2];
         const bot = new BotEntity(`blue_${i}`, blueNames[i], 'gladiator_blue', 'blue', true, this.scene);
+        bot.maxHealth = Math.round(bot.maxHealth * this.activeMutator.enemyHpMult);
         bot.spawnAt(sp.position, sp.yaw);
         this.bots.push(bot);
       }
-      this.showAnnouncement('CAPTURE THE FLAG — 3 CAPTURES');
+      const mutNote = this.activeMutator.id !== 'none' ? ` [${this.activeMutator.name}]` : '';
+      this.showAnnouncement(`CTF STAGE ${this.stage} — ${this.ctfLimit} CAPTURES${mutNote}`);
+    }
+  }
+
+  private spawnGauntletHubWave(hubIdx: number, lockRoom: boolean): void {
+    const hub = this.level.encounterHubs[hubIdx];
+    if (!hub) return;
+    hub.state = 'locked';
+    hub.wavesSpawned++;
+
+    if (lockRoom && hub.doorBlockIndex !== undefined) {
+      const b = this.level.blocks[hub.doorBlockIndex];
+      b.minY = hub.floorY;
+      b.maxY = hub.floorY + 12;
+      const bm = this.barrierMeshes.find((m) => m.hubIdx === hubIdx);
+      if (bm) bm.mesh.visible = true;
+    }
+
+    const archetypes: ArchetypeId[] = ['trooper', 'shredder', 'bastion', 'wraith'];
+    const hpMult = this.activeMutator.enemyHpMult;
+    const count = Math.max(2, hub.spawnPoints.length);
+
+    for (let i = 0; i < count; i++) {
+      const arch = archetypes[(hubIdx * 3 + hub.wavesSpawned + i + this.stage) % archetypes.length];
+      const bot = new BotEntity(
+        `hub_${hubIdx}_w${hub.wavesSpawned}_enemy_${i}_${this.bots.length}`,
+        arch.toUpperCase(),
+        arch,
+        'red',
+        false,
+        this.scene
+      );
+      bot.maxHealth = Math.round(bot.maxHealth * hpMult);
+      const sp = hub.spawnPoints[i % Math.max(1, hub.spawnPoints.length)];
+      const pos = sp
+        ? sp.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.6, 0.4, (Math.random() - 0.5) * 1.6))
+        : new THREE.Vector3(
+            hub.center.x + Math.cos((i / count) * Math.PI * 2) * 4,
+            hub.floorY + 0.5,
+            hub.center.z + Math.sin((i / count) * Math.PI * 2) * 4
+          );
+      bot.spawnAt(pos, Math.atan2(this.player.pos.x - pos.x, this.player.pos.z - pos.z));
+      this.bots.push(bot);
+    }
+
+    if (hub.isBossHub && hub.wavesSpawned === 1) {
+      const cycle = this.stage % 9;
+      const bossArch: ArchetypeId =
+        cycle === 3 ? 'bastion' : cycle === 6 ? 'wraith' : 'gladiator_gold';
+      const bossTitle =
+        cycle === 3
+          ? 'BASTION OVERLORD'
+          : cycle === 6
+          ? 'APEX VOID WRAITH'
+          : 'CHAMPION OVERLORD';
+      const boss = new BotEntity(
+        `boss_stage_${this.stage}`,
+        bossTitle,
+        bossArch,
+        'red',
+        false,
+        this.scene
+      );
+      boss.configureAsBoss(bossTitle, this.stage);
+      const bPos = new THREE.Vector3(hub.center.x, hub.floorY + 0.6, hub.center.z - 4);
+      boss.spawnAt(bPos, 0);
+      this.bots.push(boss);
+      this.showAnnouncement(`BOSS ENCOUNTER — ${bossTitle}!`);
+    } else if (lockRoom && hub.wavesSpawned === 1) {
+      this.showAnnouncement('SECTOR LOCKDOWN — ELIMINATE HOSTILES!');
+    }
+  }
+
+  private getRemainingGauntletEnemies(): number {
+    const alive = this.bots.filter((b) => b.alive).length;
+    if (this.mode !== 'gauntlet' || this.level.encounterHubs.length === 0) return alive;
+    let pending = 0;
+    for (const h of this.level.encounterHubs) {
+      if (h.state !== 'cleared') {
+        const remainingWaves = Math.max(0, h.wavesTotal - h.wavesSpawned);
+        pending += remainingWaves * Math.max(2, h.spawnPoints.length);
+        if (h.isBossHub && h.wavesSpawned === 0) pending += 1;
+      }
+    }
+    return alive + pending;
+  }
+
+  private getGauntletHubProgress(): string {
+    if (this.mode !== 'gauntlet' || this.level.encounterHubs.length === 0) return '';
+    const total = this.level.encounterHubs.length;
+    const cleared = this.level.encounterHubs.filter((h) => h.state === 'cleared').length;
+    const active = this.level.encounterHubs.find((h) => h.state === 'locked');
+    if (active) return `SECTOR LOCKDOWN (${cleared}/${total})`;
+    return `SECTORS ${cleared}/${total}`;
+  }
+
+  private spawnKillDropShards(origin: THREE.Vector3): void {
+    const kinds: ('health' | 'armor' | 'ammo')[] = ['health', 'armor', 'ammo'];
+    for (let i = 0; i < 2; i++) {
+      const kind = kinds[Math.floor(Math.random() * kinds.length)];
+      const color = kind === 'health' ? 0x22c55e : kind === 'armor' ? 0x38bdf8 : 0xfacc15;
+      const mesh = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.28, 0),
+        new THREE.MeshBasicMaterial({ color, toneMapped: false })
+      );
+      const pos = origin.clone().add(new THREE.Vector3(0, 0.7, 0));
+      mesh.position.copy(pos);
+      this.levelGroup.add(mesh);
+      const ang = Math.random() * Math.PI * 2;
+      this.killShards.push({
+        mesh,
+        pos,
+        vel: new THREE.Vector3(Math.cos(ang) * 4.5, 5.5 + Math.random() * 2.5, Math.sin(ang) * 4.5),
+        kind,
+        life: 14,
+      });
     }
   }
 
@@ -728,8 +962,10 @@ export class GameWorld {
     if (killerId === 'player' && victimId !== 'player') {
       this.player.kills++;
       this.player.killStreak++;
-      if (this.player.augments.vampiricHeal > 0) {
-        this.player.health = Math.min(this.player.maxHealth, this.player.health + this.player.augments.vampiricHeal);
+      const vampBonus =
+        this.player.augments.vampiricHeal + this.activeMutator.vampHealOnKill;
+      if (vampBonus > 0) {
+        this.player.health = Math.min(this.player.maxHealth, this.player.health + vampBonus);
       }
 
       const now = performance.now();
@@ -776,9 +1012,11 @@ export class GameWorld {
     if (this.mode === 'deathmatch') {
       if (this.player.kills >= this.fragLimit) {
         this.matchOver = true;
-        this.winnerText = 'VICTORY — ARENA CHAMPION!';
+        this.stageWon = true;
+        this.winnerText = `VICTORY — STAGE ${this.stage} CHAMPION!`;
       } else if (killerBot && killerBot.kills >= this.fragLimit) {
         this.matchOver = true;
+        this.stageWon = false;
         this.winnerText = `${killerBot.name} WINS THE MATCH!`;
       }
     }
@@ -867,8 +1105,15 @@ export class GameWorld {
     const p = this.player;
     const wId = p.currentWeapon;
     const def = WEAPONS[wId];
-    const dmgMult = p.augments.damageMult * (p.overchargeTimer > 0 ? 2.0 : 1.0);
-    const rateMult = p.augments.fireRateMult * (p.overchargeTimer > 0 ? 1.35 : 1.0);
+    const dmgMult =
+      p.augments.damageMult *
+      this.activeMutator.playerDamageMult *
+      (p.overchargeTimer > 0 ? 2.0 : 1.0);
+    const rateMult =
+      p.augments.fireRateMult *
+      this.activeMutator.fireRateMult *
+      (p.overchargeTimer > 0 ? 1.35 : 1.0);
+    const splashMult = p.augments.splashRadiusMult * this.activeMutator.splashMult;
 
     const eye = p.getEyePosition();
     const spawnPos = eye.clone().addScaledVector(aimDir, 0.75);
@@ -916,7 +1161,7 @@ export class GameWorld {
             spawnPos,
             aimDir.clone().multiplyScalar(36),
             dmgMult,
-            p.augments.splashRadiusMult,
+            splashMult,
             spiral
           );
         }
@@ -934,27 +1179,27 @@ export class GameWorld {
       if (input.usingGamepad) this.input.rumble(70, 0.3, 0.6);
 
       if (wId === 'hydra') {
-        this.projectiles.spawnProjectile('rocket', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(36), dmgMult, p.augments.splashRadiusMult);
+        this.projectiles.spawnProjectile('rocket', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(36), dmgMult, splashMult);
       } else if (wId === 'shredder') {
         for (let i = 0; i < 10; i++) {
           const d = aimDir.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.22, (Math.random() - 0.5) * 0.16, (Math.random() - 0.5) * 0.22)).normalize();
-          this.projectiles.spawnProjectile('shard', 'player', p.team, def.name, spawnPos, d.multiplyScalar(42), dmgMult, p.augments.splashRadiusMult);
+          this.projectiles.spawnProjectile('shard', 'player', p.team, def.name, spawnPos, d.multiplyScalar(42), dmgMult, splashMult);
         }
       } else if (wId === 'prism') {
         const res = this.projectiles.fireHitscan(eye, aimDir, 90, 0x00e5ff, 44 * dmgMult, 12, false, 'player', p.team, def.name, this.level.blocks, targets, true);
         if (res.hitEnemy) {
-          this.hitMarkerKind = res.killedEnemy ? 2 : 1;
+          this.hitMarkerKind = res.killedEnemy ? 2 : res.headshot ? 3 : 1;
           this.hitMarkerTimer = 0.16;
           if (!res.killedEnemy) soundEngine.playHitMarker(false);
         }
       } else if (wId === 'cleaver') {
-        this.projectiles.spawnProjectile('cleaver', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(38), dmgMult, p.augments.splashRadiusMult);
+        this.projectiles.spawnProjectile('cleaver', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(38), dmgMult, splashMult);
       } else if (wId === 'sludge') {
-        this.projectiles.spawnProjectile('sludge', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(25).add(new THREE.Vector3(0, 3, 0)), dmgMult, p.augments.splashRadiusMult);
+        this.projectiles.spawnProjectile('sludge', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(25).add(new THREE.Vector3(0, 3, 0)), dmgMult, splashMult);
       } else if (wId === 'railgun') {
         const res = this.projectiles.fireHitscan(eye, aimDir, 150, 0xa855f7, 95 * dmgMult, 16, true, 'player', p.team, def.name, this.level.blocks, targets, false);
         if (res.hitEnemy) {
-          this.hitMarkerKind = res.killedEnemy ? 2 : 1;
+          this.hitMarkerKind = res.killedEnemy ? 2 : res.headshot ? 3 : 1;
           this.hitMarkerTimer = 0.2;
           if (!res.killedEnemy) soundEngine.playHitMarker(false);
           if (res.headshot && this.player.multiKillCount < 2) {
@@ -962,7 +1207,7 @@ export class GameWorld {
           }
         }
       } else if (wId === 'singularity') {
-        this.projectiles.spawnProjectile('singularity', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(14), dmgMult, p.augments.splashRadiusMult);
+        this.projectiles.spawnProjectile('singularity', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(14), dmgMult, splashMult);
       }
       return;
     }
@@ -982,13 +1227,13 @@ export class GameWorld {
       this.viewmodel.triggerFire(true);
 
       if (wId === 'shredder') {
-        this.projectiles.spawnProjectile('canister', 'player', p.team, 'Shrapnel Canister', spawnPos, aimDir.clone().multiplyScalar(28).add(new THREE.Vector3(0, 4, 0)), dmgMult, p.augments.splashRadiusMult);
+        this.projectiles.spawnProjectile('canister', 'player', p.team, 'Shrapnel Canister', spawnPos, aimDir.clone().multiplyScalar(28).add(new THREE.Vector3(0, 4, 0)), dmgMult, splashMult);
       } else if (wId === 'prism') {
-        this.projectiles.spawnProjectile('prism_orb', 'player', p.team, 'Resonance Orb', spawnPos, aimDir.clone().multiplyScalar(15), dmgMult, p.augments.splashRadiusMult);
+        this.projectiles.spawnProjectile('prism_orb', 'player', p.team, 'Resonance Orb', spawnPos, aimDir.clone().multiplyScalar(15), dmgMult, splashMult);
       } else if (wId === 'cleaver') {
-        this.projectiles.spawnProjectile('cleaver_exp', 'player', p.team, 'Explosive Cleaver', spawnPos, aimDir.clone().multiplyScalar(32), dmgMult, p.augments.splashRadiusMult);
+        this.projectiles.spawnProjectile('cleaver_exp', 'player', p.team, 'Explosive Cleaver', spawnPos, aimDir.clone().multiplyScalar(32), dmgMult, splashMult);
       } else if (wId === 'sludge') {
-        this.projectiles.spawnProjectile('sludge_mega', 'player', p.team, 'Mega Sludge', spawnPos, aimDir.clone().multiplyScalar(22).add(new THREE.Vector3(0, 4, 0)), dmgMult, p.augments.splashRadiusMult);
+        this.projectiles.spawnProjectile('sludge_mega', 'player', p.team, 'Mega Sludge', spawnPos, aimDir.clone().multiplyScalar(22).add(new THREE.Vector3(0, 4, 0)), dmgMult, splashMult);
       } else if (wId === 'singularity') {
         // Gravity Repulsor Pulse: launch all enemies in front skyward!
         this.projectiles.spawnRepulsorWave(eye.clone().addScaledVector(aimDir, 1.5), aimDir);
@@ -1014,8 +1259,22 @@ export class GameWorld {
     }
 
     if (!this.paused && !this.matchOver && !this.stageCleared) {
+      const gravity = 26 * this.activeMutator.gravityMult;
+      const mutatorSpeedMult = this.activeMutator.playerSpeedMult;
+
+      // Update moving hydraulic lifts and pulsing floor vents before movement
+      this.updateDynamicArenaElements(dt);
+
       const prevWeapon = this.player.currentWeapon;
-      this.player.update(dt, input, this.level.blocks, this.level.jumpPads, this.level.teleporters);
+      this.player.update(
+        dt,
+        input,
+        this.level.blocks,
+        this.level.jumpPads,
+        this.level.teleporters,
+        gravity,
+        mutatorSpeedMult
+      );
       if (this.player.currentWeapon !== prevWeapon) {
         this.viewmodel.setWeapon(this.player.currentWeapon);
       }
@@ -1029,6 +1288,7 @@ export class GameWorld {
       // Molten Lava Hazard Pit check (Player)
       if (this.playerLavaCooldown > 0) this.playerLavaCooldown -= dt;
       if (this.player.alive && this.playerLavaCooldown <= 0) {
+        const isVolatile = this.activeMutator.lavaDamageMult > 1.2;
         for (const pit of this.level.hazardPits) {
           if (
             this.player.pos.x >= pit.minX &&
@@ -1038,11 +1298,11 @@ export class GameWorld {
             this.player.pos.y <= pit.lavaY + 0.55
           ) {
             this.playerLavaCooldown = 0.45;
-            this.player.vel.y = Math.max(this.player.vel.y, 11.5);
-            this.gore.spawnSparks(this.player.pos, 0xff6b1a, 10, 9);
+            this.player.vel.y = Math.max(this.player.vel.y, isVolatile ? 14.0 : 11.5);
+            this.gore.spawnSparks(this.player.pos, 0xff6b1a, isVolatile ? 16 : 10, 9);
             this.gore.spawnSmokePlume(this.player.pos, 0x3f2418, 3, 2.5);
-            soundEngine.playExplosion(false);
-            const died = this.player.takeDamage(22);
+            soundEngine.playExplosion(isVolatile);
+            const died = this.player.takeDamage(Math.round(22 * this.activeMutator.lavaDamageMult));
             if (died) {
               this.registerKill('lava', 'player', 'MAGMA PIT');
             }
@@ -1051,7 +1311,7 @@ export class GameWorld {
         }
       }
 
-      // Respawn player in DM/CTF
+      // Respawn player in DM/CTF with 1.5s spawn shield
       if (!this.player.alive && this.player.respawnTimer <= 0) {
         if (this.mode === 'gauntlet') {
           this.matchOver = true;
@@ -1059,7 +1319,7 @@ export class GameWorld {
         } else {
           const spList = this.level.spawns.filter((s) => this.player.team === 'none' || s.team === this.player.team);
           const sp = spList[Math.floor(Math.random() * spList.length)] ?? this.level.spawns[0];
-          this.player.resetForSpawn(sp.position, sp.yaw, this.player.team);
+          this.player.resetForSpawn(sp.position, sp.yaw, this.player.team, 1.5);
         }
       }
 
@@ -1074,8 +1334,8 @@ export class GameWorld {
           headPos: this.player.getEyePosition(),
           radius: this.player.radius,
           height: this.player.height,
-          applyDamage: (amt, kb, ownerId, wLabel) => {
-            const died = this.player.takeDamage(amt, kb);
+          applyDamage: (amt, kb, ownerId, wLabel, attackerPos) => {
+            const died = this.player.takeDamage(amt, kb, attackerPos);
             if (died) {
               if (this.player.carryingFlag !== 'none') {
                 if (this.player.carryingFlag === 'red') this.redFlagDroppedPos = this.player.pos.clone();
@@ -1099,7 +1359,7 @@ export class GameWorld {
           applyDamage: (amt: number, kb: THREE.Vector3, ownerId: string, wLabel: string) => {
             const died = b.takeDamage(amt, kb);
             if (ownerId === 'player' && !died) {
-              this.hitMarkerKind = 1;
+              this.hitMarkerKind = amt >= 70 ? 3 : 1;
               this.hitMarkerTimer = 0.14;
               soundEngine.playHitMarker(false);
             }
@@ -1120,6 +1380,7 @@ export class GameWorld {
                 if (b.carryingFlag === 'blue') this.blueFlagDroppedPos = b.pos.clone();
                 b.carryingFlag = 'none';
               }
+              this.spawnKillDropShards(b.pos);
               this.registerKill(ownerId, b.id, wLabel);
             }
           },
@@ -1134,11 +1395,17 @@ export class GameWorld {
         this.handlePlayerWeapons(input, aimDir, autoFireReady, targets, dt);
       }
 
+      // Encounter Director (Gauntlet room lockdowns + Boss Phase 2 summon)
+      if (this.mode === 'gauntlet') {
+        this.updateEncounterDirector();
+      }
+
       // Update Bots
       const aiTargets = [
         { id: 'player', pos: this.player.pos, team: this.player.team, alive: this.player.alive },
         ...this.bots.map((b) => ({ id: b.id, pos: b.pos, team: b.team, alive: b.alive })),
       ];
+      const botSkillMult = 1 + Math.max(0, this.stage - 1) * 0.12;
 
       for (const bot of this.bots) {
         if (!bot.alive && bot.isBotPlayer && bot.respawnTimer <= 0) {
@@ -1156,9 +1423,19 @@ export class GameWorld {
           }
         }
 
-        bot.updateAI(dt, this.level.blocks, this.level.jumpPads, this.level.waypoints, aiTargets, objPos, (origin, dir, shooter) => {
-          this.projectiles.spawnProjectile('enemy_bolt', shooter.id, shooter.team, 'Plasma Bolt', origin, dir.multiplyScalar(28), 1.0, 1.0);
-        });
+        bot.updateAI(
+          dt,
+          this.level.blocks,
+          this.level.jumpPads,
+          this.level.waypoints,
+          aiTargets,
+          objPos,
+          (origin, dir, shooter, kind) => {
+            this.handleBotShoot(origin, dir, shooter, kind, targets);
+          },
+          gravity,
+          botSkillMult
+        );
 
         // Molten Lava Hazard Pit check (Bots)
         const bCd = Math.max(0, (this.botLavaCooldowns.get(bot.id) ?? 0) - dt);
@@ -1195,8 +1472,10 @@ export class GameWorld {
       soundEngine.updateListener(this.camera.position, lookDir);
       soundEngine.syncProjectileTravelLoops(this.projectiles.projectiles, this.camera.position);
       this.gore.update(dt, this.level.blocks, this.camera.position);
+      this.updateKillShards(dt);
 
       // Pickups
+      const pickupMult = this.activeMutator.id === 'overcharged_pickups' ? 1.5 : 1.0;
       for (const pk of this.level.pickups) {
         if (pk.cooldown > 0) {
           pk.cooldown -= dt;
@@ -1210,27 +1489,27 @@ export class GameWorld {
         if (this.player.alive && this.player.pos.distanceTo(pk.position) < 1.8) {
           let taken = false;
           if (pk.kind === 'health' && this.player.health < this.player.maxHealth) {
-            this.player.health = Math.min(this.player.maxHealth, this.player.health + 35);
+            this.player.health = Math.min(this.player.maxHealth, this.player.health + 35 * pickupMult);
             taken = true;
           } else if (pk.kind === 'armor' && this.player.armor < this.player.maxArmor) {
-            this.player.armor = Math.min(this.player.maxArmor, this.player.armor + 50);
+            this.player.armor = Math.min(this.player.maxArmor, this.player.armor + 50 * pickupMult);
             taken = true;
           } else if (pk.kind === 'ammo') {
             for (const k of Object.keys(this.player.ammo) as (keyof typeof this.player.ammo)[]) {
-              this.player.ammo[k] = Math.min(WEAPONS[k].maxAmmo, this.player.ammo[k] + Math.ceil(WEAPONS[k].maxAmmo * 0.35));
+              this.player.ammo[k] = Math.min(WEAPONS[k].maxAmmo, this.player.ammo[k] + Math.ceil(WEAPONS[k].maxAmmo * 0.35 * pickupMult));
             }
             taken = true;
           } else if (pk.kind === 'overcharge') {
-            this.player.overchargeTimer = 15;
+            this.player.overchargeTimer = 15 * pickupMult;
             this.showAnnouncement('OVERCHARGE — 2X DAMAGE!');
             taken = true;
           } else if (pk.kind === 'velocity') {
-            this.player.velocityTimer = 15;
+            this.player.velocityTimer = 15 * pickupMult;
             this.showAnnouncement('VELOCITY BOOST!');
             taken = true;
           }
           if (taken) {
-            pk.cooldown = pk.respawnTime;
+            pk.cooldown = pk.respawnTime * this.activeMutator.pickupRespawnMult;
             if (pk.mesh) pk.mesh.visible = false;
             soundEngine.playPickup();
           }
@@ -1238,18 +1517,19 @@ export class GameWorld {
       }
 
       // Gauntlet Extraction check
-      const aliveEnemies = this.bots.filter((b) => b.alive).length;
+      const remainingEnemies = this.getRemainingGauntletEnemies();
       if (this.mode === 'gauntlet' && this.level.extractionPos) {
         if (this.extractionMesh) {
-          this.extractionMesh.rotation.z += dt * (aliveEnemies === 0 ? 3.5 : 0.6);
-          (this.extractionMesh.material as THREE.MeshBasicMaterial).color.setHex(aliveEnemies === 0 ? 0x00ffcc : 0x334155);
+          this.extractionMesh.rotation.z += dt * (remainingEnemies === 0 ? 3.5 : 0.6);
+          (this.extractionMesh.material as THREE.MeshBasicMaterial).color.setHex(remainingEnemies === 0 ? 0x00ffcc : 0x334155);
         }
         if (this.extractionRing) {
-          this.extractionRing.rotation.z += dt * (aliveEnemies === 0 ? 2.8 : 0.4);
-          this.extractionRing.scale.setScalar(aliveEnemies === 0 ? 1.06 + Math.sin(this.animTime * 6) * 0.05 : 0.92);
+          this.extractionRing.rotation.z += dt * (remainingEnemies === 0 ? 2.8 : 0.4);
+          this.extractionRing.scale.setScalar(remainingEnemies === 0 ? 1.06 + Math.sin(this.animTime * 6) * 0.05 : 0.92);
         }
-        if (aliveEnemies === 0 && this.player.pos.distanceTo(this.level.extractionPos) < 2.8) {
+        if (remainingEnemies === 0 && this.player.pos.distanceTo(this.level.extractionPos) < 2.8) {
           this.stageCleared = true;
+          this.pendingAugmentPicks = this.stage % 3 === 0 ? 2 : 1;
           this.input.exitPointerLock();
           soundEngine.announce('STAGE CLEARED!');
         }
@@ -1306,6 +1586,13 @@ export class GameWorld {
       })),
     ].sort((a, b) => b.kills - a.kills);
 
+    const activeBoss = this.bots.find((b) => b.alive && b.isBoss);
+    const remainingEnemies =
+      this.mode === 'gauntlet' ? this.getRemainingGauntletEnemies() : this.bots.filter((b) => b.alive).length;
+    let relDmgAngle = this.player.lastDamageAngle - this.player.yaw;
+    while (relDmgAngle > Math.PI) relDmgAngle -= Math.PI * 2;
+    while (relDmgAngle < -Math.PI) relDmgAngle += Math.PI * 2;
+
     return {
       health: Math.ceil(this.player.health),
       maxHealth: this.player.maxHealth,
@@ -1320,23 +1607,352 @@ export class GameWorld {
       velocity: this.player.velocityTimer,
       mode: this.mode,
       stage: this.stage,
-      enemiesRemaining: this.bots.filter((b) => b.alive).length,
-      extractionReady: this.mode === 'gauntlet' && this.bots.every((b) => !b.alive),
+      enemiesRemaining: remainingEnemies,
+      extractionReady: this.mode === 'gauntlet' && remainingEnemies === 0,
       redScore: this.redScore,
       blueScore: this.blueScore,
       fragLimit: this.fragLimit,
       carryingFlag: this.player.carryingFlag,
       hitMarker: this.hitMarkerTimer > 0 ? this.hitMarkerKind : 0,
       damageFlash: this.player.damageFlash,
+      damageDirAngle: relDmgAngle,
+      damageDirAlpha: Math.min(1, this.player.lastDamageTimer * 1.4),
+      invulnActive: this.player.invulnTimer > 0,
+      mutatorName: this.activeMutator.name,
+      mutatorDesc: this.activeMutator.desc,
+      themeName: this.theme.name,
+      hubProgress: this.getGauntletHubProgress(),
+      boss: activeBoss
+        ? {
+            name: activeBoss.bossName,
+            health: Math.ceil(activeBoss.health),
+            maxHealth: activeBoss.maxHealth,
+            phase2: activeBoss.bossPhase2,
+          }
+        : null,
       killFeed: this.killFeed,
       scores,
       announcement: this.announcementTimer > 0 ? this.announcementText : '',
       matchOver: this.matchOver,
       winnerText: this.winnerText,
       stageCleared: this.stageCleared,
+      stageWon: this.stageWon,
+      pendingAugmentPicks: this.pendingAugmentPicks,
       usingGamepad: input.usingGamepad,
       usingTouch: input.usingTouch,
     };
+  }
+
+  private handleBotShoot(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    shooter: BotEntity,
+    kind: BotAttackKind,
+    targets: DamageableTarget[]
+  ): void {
+    const dmgScale = (shooter.isBoss ? 1.25 : 1.0) * this.activeMutator.enemyDamageMult;
+
+    if (kind === 'shredder_slash') {
+      const target = targets.find((t) => t.id === 'player');
+      if (target && target.alive && origin.distanceTo(target.center) <= 3.6) {
+        const kb = dir.clone().multiplyScalar(9);
+        kb.y = 3;
+        target.applyDamage(14 * dmgScale, kb, shooter.id, 'Chain-Blades', shooter.pos);
+        this.gore.spawnSparks(target.center, 0xff5511, 8, 7);
+        return;
+      }
+      this.projectiles.spawnProjectile(
+        'enemy_bolt',
+        shooter.id,
+        shooter.team,
+        'Chain-Arc',
+        origin,
+        dir.clone().multiplyScalar(25),
+        0.78 * dmgScale,
+        1.0
+      );
+    } else if (kind === 'bastion_flak') {
+      for (let i = -1; i <= 1; i++) {
+        const spread = dir.clone().add(new THREE.Vector3(i * 0.06, 0.02, -i * 0.06)).normalize();
+        this.projectiles.spawnProjectile(
+          'enemy_bolt',
+          shooter.id,
+          shooter.team,
+          'Heavy Flak',
+          origin,
+          spread.multiplyScalar(31),
+          0.75 * dmgScale,
+          1.0
+        );
+      }
+    } else if (kind === 'bastion_mortar') {
+      const launch = dir.clone().multiplyScalar(22).add(new THREE.Vector3(0, 5.2, 0));
+      this.projectiles.spawnProjectile(
+        'enemy_mortar',
+        shooter.id,
+        shooter.team,
+        'Siege Mortar',
+        origin,
+        launch,
+        dmgScale,
+        1.0
+      );
+    } else if (kind === 'wraith_rail') {
+      this.projectiles.fireHitscan(
+        origin,
+        dir,
+        130,
+        0xa855f7,
+        24 * dmgScale,
+        10,
+        false,
+        shooter.id,
+        shooter.team,
+        'Void Rail',
+        this.level.blocks,
+        targets,
+        false
+      );
+    } else if (kind === 'gladiator_shotgun') {
+      for (let i = 0; i < 3; i++) {
+        const d = dir
+          .clone()
+          .add(new THREE.Vector3((Math.random() - 0.5) * 0.14, (Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.14))
+          .normalize();
+        this.projectiles.spawnProjectile(
+          'shard',
+          shooter.id,
+          shooter.team,
+          'Flak Scatter',
+          origin,
+          d.multiplyScalar(36),
+          0.6 * dmgScale,
+          1.0
+        );
+      }
+    } else {
+      this.projectiles.spawnProjectile(
+        'enemy_bolt',
+        shooter.id,
+        shooter.team,
+        'Plasma Carbine',
+        origin,
+        dir.clone().multiplyScalar(30),
+        0.92 * dmgScale,
+        1.0
+      );
+    }
+  }
+
+  private updateDynamicArenaElements(dt: number): void {
+    // Moving hydraulic lifts
+    for (let i = 0; i < this.level.movingLifts.length; i++) {
+      const lift = this.level.movingLifts[i];
+      const b = this.level.blocks[lift.blockIndex];
+      const prevMaxY = b.maxY;
+      lift.prevY = lift.currentY;
+      lift.phase += dt * lift.speed;
+      const t = 0.5 - 0.5 * Math.cos(lift.phase);
+      lift.currentY = lift.minY + t * (lift.maxY - lift.minY);
+      b.minY = lift.currentY - lift.thickness;
+      b.maxY = lift.currentY;
+      const dy = b.maxY - prevMaxY;
+      const mesh = this.liftMeshes[i];
+      if (mesh) {
+        mesh.position.y = (b.minY + b.maxY) * 0.5;
+      }
+
+      if (Math.abs(dy) > 0.0001) {
+        if (
+          this.player.alive &&
+          this.player.pos.x + this.player.radius > b.minX &&
+          this.player.pos.x - this.player.radius < b.maxX &&
+          this.player.pos.z + this.player.radius > b.minZ &&
+          this.player.pos.z - this.player.radius < b.maxZ &&
+          Math.abs(this.player.pos.y - prevMaxY) < 0.45
+        ) {
+          this.player.pos.y += dy;
+          if (dy > 0) this.player.grounded = true;
+        }
+        for (const bot of this.bots) {
+          if (
+            bot.alive &&
+            bot.pos.x + bot.radius > b.minX &&
+            bot.pos.x - bot.radius < b.maxX &&
+            bot.pos.z + bot.radius > b.minZ &&
+            bot.pos.z - bot.radius < b.maxZ &&
+            Math.abs(bot.pos.y - prevMaxY) < 0.45
+          ) {
+            bot.pos.y += dy;
+            if (dy > 0) bot.grounded = true;
+          }
+        }
+      }
+    }
+
+    // Pulsing floor vents (telegraphed thermal updrafts)
+    for (let i = 0; i < this.level.pulsingVents.length; i++) {
+      const vent = this.level.pulsingVents[i];
+      if (vent.damageCooldown && vent.damageCooldown > 0) vent.damageCooldown -= dt;
+      vent.phase = (vent.phase + dt * this.activeMutator.ventSpeedMult) % vent.period;
+      const activeStart = vent.period - vent.activeDuration;
+      const telegraphStart = activeStart - vent.telegraphDuration;
+      const isActive = vent.phase >= activeStart;
+      const isTelegraph = !isActive && vent.phase >= telegraphStart;
+      const vMesh = this.ventMeshes[i];
+      if (vMesh) {
+        const mat = vMesh.material as THREE.MeshBasicMaterial;
+        mat.color.setHex(isActive ? 0xff4500 : isTelegraph ? 0xfacc15 : this.theme.accent);
+        mat.opacity = isActive ? 0.95 : isTelegraph ? 0.8 : 0.45;
+      }
+      if (isTelegraph && Math.random() < dt * 7) {
+        this.gore.spawnSteamPuff(vent.position, new THREE.Vector3(0, 1, 0));
+      }
+      if (isActive) {
+        if (Math.random() < dt * 16) {
+          this.gore.spawnSparks(vent.position, 0xff6b1a, 2, 7);
+        }
+        if (
+          this.player.alive &&
+          Math.hypot(this.player.pos.x - vent.position.x, this.player.pos.z - vent.position.z) < vent.radius &&
+          Math.abs(this.player.pos.y - vent.position.y) < 2.4 &&
+          this.player.vel.y < 10
+        ) {
+          this.player.vel.y = 13.5;
+          this.player.grounded = false;
+          if (!vent.damageCooldown || vent.damageCooldown <= 0) {
+            vent.damageCooldown = 0.5;
+            this.player.takeDamage(Math.round(8 * this.activeMutator.lavaDamageMult), undefined, vent.position);
+          }
+        }
+      }
+    }
+  }
+
+  private updateEncounterDirector(): void {
+    const hubs = this.level.encounterHubs;
+    if (hubs.length === 0) return;
+
+    // Activate next pending hub when player steps inside its bounds
+    for (let i = 0; i < hubs.length; i++) {
+      const h = hubs[i];
+      if (
+        h.state === 'pending' &&
+        this.player.pos.x >= h.minX &&
+        this.player.pos.x <= h.maxX &&
+        this.player.pos.z >= h.minZ &&
+        this.player.pos.z <= h.maxZ
+      ) {
+        this.spawnGauntletHubWave(i, true);
+        break;
+      }
+    }
+
+    // Spawn reinforcement wave or unlock cleared active hub
+    const aliveBots = this.bots.filter((b) => b.alive);
+    for (let i = 0; i < hubs.length; i++) {
+      const h = hubs[i];
+      if (h.state === 'locked' && aliveBots.length === 0) {
+        if (h.wavesSpawned < h.wavesTotal && !h.isBossHub) {
+          this.spawnGauntletHubWave(i, false);
+          this.showAnnouncement('REINFORCEMENT WAVE INCOMING!');
+          break;
+        }
+        h.state = 'cleared';
+        if (h.doorBlockIndex !== undefined) {
+          const b = this.level.blocks[h.doorBlockIndex];
+          b.minY = -999;
+          b.maxY = -998;
+          const bm = this.barrierMeshes.find((m) => m.hubIdx === i);
+          if (bm) bm.mesh.visible = false;
+          this.showAnnouncement('SECTOR UNLOCKED — ADVANCE!');
+        }
+      }
+    }
+
+    // Milestone Boss Phase 2 reinforcement portal summon at 50% HP
+    const boss = aliveBots.find((b) => b.isBoss);
+    if (boss && boss.bossPhase2 && !this.bossPhase2MinionsSpawned) {
+      this.bossPhase2MinionsSpawned = true;
+      this.showAnnouncement(`${boss.bossName} ENRAGED — REINFORCEMENTS!`);
+      const mArchs: ArchetypeId[] = ['shredder', 'wraith'];
+      for (let m = 0; m < 2; m++) {
+        const minion = new BotEntity(
+          `boss_minion_${this.stage}_${m}`,
+          mArchs[m].toUpperCase(),
+          mArchs[m],
+          'red',
+          false,
+          this.scene
+        );
+        const offset = new THREE.Vector3(m === 0 ? -4.5 : 4.5, 0.5, 2.5);
+        minion.spawnAt(boss.pos.clone().add(offset));
+        this.bots.push(minion);
+      }
+    }
+  }
+
+  private updateKillShards(dt: number): void {
+    const pCenter = this.player.pos.clone().add(new THREE.Vector3(0, 0.9, 0));
+    for (let i = this.killShards.length - 1; i >= 0; i--) {
+      const sh = this.killShards[i];
+      sh.life -= dt;
+      sh.vel.y -= 18 * dt;
+      sh.pos.addScaledVector(sh.vel, dt);
+      // Bounce lightly at floor height
+      const floorHit = raycastBlocks(
+        new THREE.Vector3(sh.pos.x, sh.pos.y + 1.0, sh.pos.z),
+        new THREE.Vector3(0, -1, 0),
+        2.5,
+        this.level.blocks
+      );
+      if (floorHit && sh.pos.y < floorHit.point.y + 0.35) {
+        sh.pos.y = floorHit.point.y + 0.35;
+        sh.vel.y = Math.abs(sh.vel.y) * 0.35;
+        sh.vel.x *= 0.8;
+        sh.vel.z *= 0.8;
+      }
+
+      if (this.player.alive) {
+        const dist = sh.pos.distanceTo(pCenter);
+        if (dist < 4.5) {
+          sh.pos.lerp(pCenter, Math.min(1, dt * 11));
+        }
+        if (dist < 1.15 || sh.life <= 0) {
+          if (dist < 1.15) {
+            if (sh.kind === 'health') {
+              this.player.health = Math.min(this.player.maxHealth, this.player.health + 10);
+            } else if (sh.kind === 'armor') {
+              this.player.armor = Math.min(
+                this.player.maxArmor,
+                this.player.armor + 8 + this.activeMutator.extraArmorShard
+              );
+            } else {
+              const cur = this.player.currentWeapon;
+              this.player.ammo[cur] = Math.min(
+                WEAPONS[cur].maxAmmo,
+                this.player.ammo[cur] + Math.max(1, Math.ceil(WEAPONS[cur].maxAmmo * 0.15))
+              );
+            }
+            soundEngine.playPickup();
+          }
+          this.levelGroup.remove(sh.mesh);
+          sh.mesh.geometry.dispose();
+          (sh.mesh.material as THREE.Material).dispose();
+          this.killShards.splice(i, 1);
+          continue;
+        }
+      } else if (sh.life <= 0) {
+        this.levelGroup.remove(sh.mesh);
+        sh.mesh.geometry.dispose();
+        (sh.mesh.material as THREE.Material).dispose();
+        this.killShards.splice(i, 1);
+        continue;
+      }
+
+      sh.mesh.position.copy(sh.pos);
+      sh.mesh.rotation.y += dt * 4.5;
+    }
   }
 
   private updateArenaAtmosphere(dt: number, camPos: THREE.Vector3): void {
@@ -1438,7 +2054,8 @@ export class GameWorld {
       this.showAnnouncement('BLUE SCORES!');
       if (this.blueScore >= this.ctfLimit) {
         this.matchOver = true;
-        this.winnerText = 'BLUE TEAM VICTORY!';
+        this.stageWon = true;
+        this.winnerText = `BLUE TEAM VICTORY — STAGE ${this.stage}!`;
       }
     }
 
@@ -1479,7 +2096,8 @@ export class GameWorld {
           this.showAnnouncement('BLUE SCORES!');
           if (this.blueScore >= this.ctfLimit) {
             this.matchOver = true;
-            this.winnerText = 'BLUE TEAM VICTORY!';
+            this.stageWon = true;
+            this.winnerText = `BLUE TEAM VICTORY — STAGE ${this.stage}!`;
           }
         }
       }

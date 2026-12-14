@@ -77,9 +77,72 @@ export const ARENA_THEMES: ArenaTheme[] = [
     floorTint: 0xd0c6dc,
     trimTint: 0xf9a8d4,
   },
+  {
+    id: 'solar_foundry',
+    name: 'SOLAR FOUNDRY',
+    sky: 0x24170c,
+    fog: 0x2f1e10,
+    fogDensity: 0.0040,
+    ambientSky: 0xfef08a,
+    ambientGround: 0x5c2e14,
+    sunColor: 0xfffbeb,
+    accent: 0xf59e0b,
+    accentSecondary: 0xef4444,
+    steelTint: 0xebe3d5,
+    floorTint: 0xd6cbb8,
+    trimTint: 0xfde047,
+  },
+  {
+    id: 'cryo_vault',
+    name: 'CRYO VAULT',
+    sky: 0x0b1c2c,
+    fog: 0x10283d,
+    fogDensity: 0.0039,
+    ambientSky: 0xbae6fd,
+    ambientGround: 0x1e3a5f,
+    sunColor: 0xf0f9ff,
+    accent: 0x38bdf8,
+    accentSecondary: 0x2dd4bf,
+    steelTint: 0xdbeafe,
+    floorTint: 0xc2d8ee,
+    trimTint: 0x7dd3fc,
+  },
+  {
+    id: 'crimson_citadel',
+    name: 'CRIMSON CITADEL',
+    sky: 0x220c10,
+    fog: 0x2d1016,
+    fogDensity: 0.0043,
+    ambientSky: 0xfecaca,
+    ambientGround: 0x4c141c,
+    sunColor: 0xffe4e6,
+    accent: 0xef4444,
+    accentSecondary: 0xf97316,
+    steelTint: 0xe2d4d6,
+    floorTint: 0xcbb8bc,
+    trimTint: 0xfca5a5,
+  },
+  {
+    id: 'void_conduit',
+    name: 'VOID CONDUIT',
+    sky: 0x120d26,
+    fog: 0x191236,
+    fogDensity: 0.0042,
+    ambientSky: 0xddd6fe,
+    ambientGround: 0x2e1c52,
+    sunColor: 0xf5f3ff,
+    accent: 0xa855f7,
+    accentSecondary: 0x22d3ee,
+    steelTint: 0xdcd6eb,
+    floorTint: 0xc4bed6,
+    trimTint: 0xc4b5fd,
+  },
 ];
 
-export function pickTheme(seed: string, stage: number): ArenaTheme {
+export function pickTheme(seed: string, stage: number, avoidThemeId?: string): ArenaTheme {
   const rng = new SeededRNG(`${seed}-THEME-${stage}`);
-  return ARENA_THEMES[rng.int(0, ARENA_THEMES.length - 1)];
+  const pool = avoidThemeId
+    ? ARENA_THEMES.filter((t) => t.id !== avoidThemeId)
+    : ARENA_THEMES;
+  return pool[rng.int(0, pool.length - 1)];
 }

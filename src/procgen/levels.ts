@@ -3,12 +3,15 @@ import {
   AABB,
   ArenaProp,
   ArenaPropKind,
+  EncounterHub,
   GameModeType,
   HazardPit,
   JumpPad,
   LevelData,
+  MovingLift,
   PickupKind,
   PickupNode,
+  PulsingVent,
   SpawnPoint,
   Team,
   Waypoint,
@@ -295,6 +298,75 @@ class LevelBuilder {
   public hazardPits: HazardPit[] = [];
   public props: ArenaProp[] = [];
   public exclusions: ExclusionZone[] = [];
+  public movingLifts: MovingLift[] = [];
+  public pulsingVents: PulsingVent[] = [];
+  public encounterHubs: EncounterHub[] = [];
+
+  addMovingLift(
+    id: string,
+    x: number,
+    z: number,
+    width: number,
+    depth: number,
+    minY: number,
+    maxY: number,
+    speed = 1.15,
+    phase = 0,
+    thickness = 0.7
+  ) {
+    const blockIndex = this.blocks.length;
+    this.blocks.push({
+      minX: x - width / 2,
+      maxX: x + width / 2,
+      minY: minY - thickness,
+      maxY: minY,
+      minZ: z - depth / 2,
+      maxZ: z + depth / 2,
+      material: 'hazard',
+    });
+    this.movingLifts.push({
+      id,
+      x,
+      z,
+      width,
+      depth,
+      thickness,
+      minY,
+      maxY,
+      speed,
+      phase,
+      currentY: minY,
+      prevY: minY,
+      blockIndex,
+    });
+    this.exclusions.push({ x, z, r: Math.max(width, depth) * 0.58 });
+    const lowWp = this.addWp(x, minY + 0.6, z);
+    const highWp = this.addWp(x, maxY + 0.6, z);
+    this.waypoints[lowWp].neighbors.push(highWp);
+    this.waypoints[highWp].neighbors.push(lowWp);
+  }
+
+  addPulsingVent(
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    radius = 2.6,
+    period = 4.8,
+    phase = 0
+  ) {
+    this.pulsingVents.push({
+      id,
+      position: new THREE.Vector3(x, y, z),
+      radius,
+      period,
+      phase,
+      telegraphDuration: 1.2,
+      activeDuration: 1.4,
+      damageCooldown: 0,
+    });
+    this.exclusions.push({ x, z, r: radius + 1.0 });
+  }
 
   addProp(kind: ArenaPropKind, x: number, y: number, z: number, rotY = 0, sx = 1, sy = 1, sz = 1) {
     this.props.push({
@@ -377,12 +449,19 @@ class LevelBuilder {
 }
 
 // =========================================================================
-// 1. CAPTURE THE FLAG — 3 Point-Mirrored Fortress Archetypes
+// 1. CAPTURE THE FLAG — 4 Point-Mirrored Fortress Archetypes + Live Dynamics
 // =========================================================================
-function buildCTFLevel(rng: SeededRNG, seedStr: string, stageNumber: number): LevelData {
+function buildCTFLevel(
+  rng: SeededRNG,
+  seedStr: string,
+  stageNumber: number,
+  avoidLayoutId?: string
+): LevelData {
   const b = new LevelBuilder();
   const halfLen = 84;
-  const archetype = rng.pick(['bridge_viaducts', 'sky_spire_crossing', 'split_reactor'] as const);
+  const ctfPool = ['bridge_viaducts', 'sky_spire_crossing', 'split_reactor', 'twin_lifts_citadel'] as const;
+  const ctfChoices = avoidLayoutId ? ctfPool.filter((id) => id !== avoidLayoutId) : [...ctfPool];
+  const archetype = rng.pick(ctfChoices.length > 0 ? ctfChoices : ctfPool);
 
   // Mid-field construction (point-mirrored around (0, 0) for 100% Red/Blue fairness)
   if (archetype === 'bridge_viaducts') {
@@ -455,7 +534,7 @@ function buildCTFLevel(rng: SeededRNG, seedStr: string, stageNumber: number): Le
 
     b.addLavaPit('lava_sky_l', -23.5, -7.2, -42, 42, -4.5);
     b.addLavaPit('lava_sky_r', 7.2, 23.5, -42, 42, -4.5);
-  } else {
+  } else if (archetype === 'split_reactor') {
     // split_reactor: Twin parallel 13m-wide mid-lanes divided by central energy_pylon reactor monolith
     for (const side of [-1, 1]) {
       addBox(b.blocks, side * 15, -1, 0, 13, 1, 88, 'floor');
@@ -487,7 +566,32 @@ function buildCTFLevel(rng: SeededRNG, seedStr: string, stageNumber: number): Le
     }
     b.addLavaPit('lava_react_n', -8.0, 8.0, -42, -13, -4.5);
     b.addLavaPit('lava_react_s', -8.0, 8.0, 13, 42, -4.5);
+  } else {
+    // twin_lifts_citadel: Flanking lower lanes + mirrored moving lifts up to central sky overpass
+    for (const side of [-1, 1]) {
+      addBox(b.blocks, side * 16, -1, 0, 12, 1, 88, 'floor');
+      addBox(b.blocks, side * 30, -4, 0, 10, 1, 108, 'grate');
+      addBox(b.blocks, side * 35.5, -3, 0, 1.5, 14, 108, 'steel');
+      addBox(b.blocks, side * 23, -0.8, 0, 7, 0.8, 6, 'grate');
+      b.addWp(side * 16, 0.5, 0);
+      b.addWp(side * 16, 0.5, -26);
+      b.addWp(side * 16, 0.5, 26);
+      b.addWp(side * 30, -2.5, 0);
+      b.addWp(side * 30, -2.5, -30);
+      b.addWp(side * 30, -2.5, 30);
+      b.addPickup(side * 30, -3, 0, side === -1 ? 'armor' : 'velocity');
+      b.addMovingLift(`lift_ctf_${side}`, side * 16, side * 8, 5.5, 5.5, 0.0, 6.0, 1.05, side > 0 ? 0 : Math.PI);
+    }
+    addBox(b.blocks, 0, 5.4, 0, 34, 0.6, 12, 'grate');
+    b.addProp('bridge_truss', 0, 6.0, 0, Math.PI / 2, 1.1, 1.0, 2.8);
+    b.addPickup(0, 6.0, 0, 'overcharge');
+    b.addWp(0, 6.5, 0);
+    b.addLavaPit('lava_tlc_mid', -9.2, 9.2, -42, 42, -4.5);
   }
+
+  // Mirrored pulsing vents on side lanes for live hazard pressure without sealing routes
+  b.addPulsingVent('vent_ctf_l', -30, -3.0, -14, 2.4, 4.8, 0.0);
+  b.addPulsingVent('vent_ctf_r', 30, -3.0, 14, 2.4, 4.8, 2.4);
 
   b.addProp('pipes_cluster', -24.2, -3.0, -14, Math.PI / 2, 1.2, 1.2, 1.2);
   b.addProp('pipes_cluster', 24.2, -3.0, 14, -Math.PI / 2, 1.2, 1.2, 1.2);
@@ -559,6 +663,7 @@ function buildCTFLevel(rng: SeededRNG, seedStr: string, stageNumber: number): Le
     seed: seedStr,
     mode: 'ctf',
     stageNumber,
+    layoutId: archetype,
     blocks: b.blocks,
     jumpPads: b.jumpPads,
     teleporters: b.teleporters,
@@ -567,6 +672,9 @@ function buildCTFLevel(rng: SeededRNG, seedStr: string, stageNumber: number): Le
     spawns: b.spawns,
     hazardPits: b.hazardPits,
     props: b.props,
+    movingLifts: b.movingLifts,
+    pulsingVents: b.pulsingVents,
+    encounterHubs: b.encounterHubs,
     redFlagPos: new THREE.Vector3(0, 1.0, -64),
     blueFlagPos: new THREE.Vector3(0, 1.0, 64),
     bounds: { minX: -42, maxX: 42, minZ: -halfLen - 12, maxZ: halfLen + 12, killY: -16 },
@@ -574,12 +682,26 @@ function buildCTFLevel(rng: SeededRNG, seedStr: string, stageNumber: number): Le
 }
 
 // =========================================================================
-// 2. DEATHMATCH — 4 UT99-Inspired Randomized Arena Archetypes
+// 2. DEATHMATCH — 6 Randomized Arena Archetypes + Moving Lifts & Vents
 // =========================================================================
-function buildDeathmatchLevel(rng: SeededRNG, seedStr: string, stageNumber: number): LevelData {
+function buildDeathmatchLevel(
+  rng: SeededRNG,
+  seedStr: string,
+  stageNumber: number,
+  avoidLayoutId?: string
+): LevelData {
   const b = new LevelBuilder();
   const arenaR = 56;
-  const archetype = rng.pick(['crucible_spire', 'twin_tower_chasm', 'sunken_foundry', 'reactor_atrium'] as const);
+  const dmPool = [
+    'crucible_spire',
+    'twin_tower_chasm',
+    'sunken_foundry',
+    'reactor_atrium',
+    'orbital_lifts',
+    'hyper_coliseum',
+  ] as const;
+  const dmChoices = avoidLayoutId ? dmPool.filter((id) => id !== avoidLayoutId) : [...dmPool];
+  const archetype = rng.pick(dmChoices.length > 0 ? dmChoices : dmPool);
 
   // Outer 22m tall brutalist fortress walls (open sky above!)
   addBox(b.blocks, 0, 0, -arenaR, arenaR * 2 + 4, 22, 2.5, 'steel');
@@ -690,6 +812,10 @@ function buildDeathmatchLevel(rng: SeededRNG, seedStr: string, stageNumber: numb
     b.addPickup(0, 0, -24, 'velocity');
     b.addSpawn(0, 1.2, -38, Math.PI);
     b.addSpawn(0, 1.2, 38, 0);
+    b.addMovingLift('lift_crucible_n', 0, -14, 5.5, 5.5, 0.0, 6.2, 1.1, 0.0);
+    b.addMovingLift('lift_crucible_s', 0, 14, 5.5, 5.5, 0.0, 6.2, 1.1, Math.PI);
+    b.addPulsingVent('vent_crucible_w', -28, 0.0, 0, 2.5, 4.8, 0.0);
+    b.addPulsingVent('vent_crucible_e', 28, 0.0, 0, 2.5, 4.8, 2.4);
     b.scatterCover(rng, 10, -30, 30, -30, 30, 0);
   } else if (archetype === 'twin_tower_chasm') {
     // Twin opposing 3-tier sky towers (x = +-33) separated by a central molten chasm (x in [-12, 12])
@@ -759,6 +885,9 @@ function buildDeathmatchLevel(rng: SeededRNG, seedStr: string, stageNumber: numb
     b.addTeleporter('tp_twin_1', new THREE.Vector3(-48, 0.2, 0), new THREE.Vector3(32, 6.4, -8), 0x00e5ff);
     b.addTeleporter('tp_twin_2', new THREE.Vector3(48, 0.2, 0), new THREE.Vector3(-32, 6.4, 8), 0xff5a1f);
     b.waypoints[skyMidWp].neighbors.push(b.addWp(-20, 6.5, 0), b.addWp(20, 6.5, 0));
+    b.addMovingLift('lift_twin_n', 0, -30, 6.0, 5.5, 0.0, 5.8, 1.0, 0.0);
+    b.addPulsingVent('vent_twin_w', -24, 0.0, 18, 2.4, 5.0, 0.0);
+    b.addPulsingVent('vent_twin_e', 24, 0.0, -18, 2.4, 5.0, 2.5);
     b.scatterCover(rng, 8, -44, -15, -42, 42, 0);
     b.scatterCover(rng, 8, 15, 44, -42, 42, 0);
   } else if (archetype === 'sunken_foundry') {
@@ -833,8 +962,12 @@ function buildDeathmatchLevel(rng: SeededRNG, seedStr: string, stageNumber: numb
     b.addPickup(0, 0, -28, 'velocity');
     b.addSpawn(0, 1.2, -42, Math.PI);
     b.addSpawn(0, 1.2, 42, 0);
+    b.addMovingLift('lift_foundry_w', -24, 0, 5.5, 5.5, 0.0, 5.4, 1.05, 0.0);
+    b.addMovingLift('lift_foundry_e', 24, 0, 5.5, 5.5, 0.0, 5.4, 1.05, Math.PI);
+    b.addPulsingVent('vent_foundry_n', 0, 0.0, -24, 2.6, 4.6, 0.0);
+    b.addPulsingVent('vent_foundry_s', 0, 0.0, 24, 2.6, 4.6, 2.3);
     b.scatterCover(rng, 10, -42, 42, -42, 42, 0);
-  } else {
+  } else if (archetype === 'reactor_atrium') {
     // reactor_atrium: Central reactor monolith + inner Y=4.8 elevated ring + 4 alcove teleporters
     addBox(b.blocks, 0, -1, 0, 112, 1, 112, 'floor');
     addBox(b.blocks, 0, 0, 0, 12, 9.6, 12, 'conduit');
@@ -891,7 +1024,91 @@ function buildDeathmatchLevel(rng: SeededRNG, seedStr: string, stageNumber: numb
     b.addWp(0, 0.5, 14);
     b.addWp(-14, 0.5, 0);
     b.addWp(14, 0.5, 0);
+    b.addMovingLift('lift_atrium_w', -28, 0, 5.5, 5.5, 0.0, 4.8, 1.15, 0.0);
+    b.addMovingLift('lift_atrium_e', 28, 0, 5.5, 5.5, 0.0, 4.8, 1.15, Math.PI);
+    b.addPulsingVent('vent_atrium_1', -14, 0.0, -14, 2.4, 4.6, 0.0);
+    b.addPulsingVent('vent_atrium_2', 14, 0.0, 14, 2.4, 4.6, 2.3);
     b.scatterCover(rng, 12, -40, 40, -40, 40, 0);
+  } else if (archetype === 'orbital_lifts') {
+    // orbital_lifts: Suspended central fortress sky-deck accessed by 4 hydraulic moving lifts + corner towers
+    addBox(b.blocks, 0, -1, 0, 112, 1, 112, 'floor');
+    addBox(b.blocks, 0, 6.2, 0, 22, 0.8, 22, 'conduit');
+    b.addProp('tower_crown', 0, 5.1, 0, 0, 1.6, 0.7, 1.6);
+    b.addPickup(0, 7.0, 0, 'overcharge');
+    const centerSkyWp = b.addWp(0, 7.5, 0);
+
+    for (const [lx, lz, ph] of [[0, -15, 0], [0, 15, Math.PI], [-15, 0, Math.PI * 0.5], [15, 0, Math.PI * 1.5]] as [number, number, number][]) {
+      b.addMovingLift(`lift_orb_${lx}_${lz}`, lx, lz, 6.0, 6.0, 0.1, 6.9, 1.1, ph);
+    }
+
+    for (const [cx, cz] of [[-38, -38], [38, -38], [-38, 38], [38, 38]] as [number, number][]) {
+      addBox(b.blocks, cx, 0, cz, 14, 5.4, 14, 'steel');
+      addBox(b.blocks, cx, 5.4, cz, 16, 0.6, 16, 'trim');
+      b.addProp('energy_pylon', cx, 6.0, cz);
+      const cw = b.addWp(cx, 6.5, cz);
+      b.addPickup(cx, 6.0, cz, cx * cz > 0 ? 'armor' : 'health');
+      const jpO = new THREE.Vector3(Math.sign(cx) * 24, 0.1, Math.sign(cz) * 24);
+      const jpT = new THREE.Vector3(Math.sign(cx) * 6, 7.2, Math.sign(cz) * 6);
+      b.addJumpPad(`jp_orb_${cx}_${cz}`, jpO, jpT, 3.8, 2.2);
+      const jw = b.addWp(jpO.x, 0.5, jpO.z, true);
+      b.waypoints[jw].neighbors.push(centerSkyWp);
+      b.waypoints[jw].jumpPadTarget = centerSkyWp;
+      b.addWp(cx * 0.6, 0.5, cz * 0.6);
+      b.addSpawn(cx * 0.85, 1.2, cz * 0.25, Math.atan2(-cx, -cz));
+      b.addPulsingVent(`vent_orb_${cx}_${cz}`, Math.sign(cx) * 26, 0.0, -Math.sign(cz) * 14, 2.4, 4.8, cx > 0 ? 0 : 2.4);
+      b.waypoints[cw].neighbors.push(centerSkyWp);
+    }
+    b.addTeleporter('tp_orb_1', new THREE.Vector3(-48, 0.2, 0), new THREE.Vector3(38, 6.5, 34), 0x00e5ff);
+    b.addTeleporter('tp_orb_2', new THREE.Vector3(48, 0.2, 0), new THREE.Vector3(-38, 6.5, -34), 0xff5a1f);
+    b.addPickup(0, 0, -28, 'velocity');
+    b.addPickup(0, 0, 28, 'ammo');
+    b.addSpawn(0, 1.2, -44, Math.PI);
+    b.addSpawn(0, 1.2, 44, 0);
+    b.scatterCover(rng, 12, -34, 34, -34, 34, 0);
+  } else {
+    // hyper_coliseum: Stepped amphitheater ring + sunken lava pit + perimeter plasma vents & dual lifts
+    addBox(b.blocks, 0, -1, -36, 112, 1, 40, 'floor');
+    addBox(b.blocks, 0, -1, 36, 112, 1, 40, 'floor');
+    addBox(b.blocks, -36, -1, 0, 40, 1, 32, 'floor');
+    addBox(b.blocks, 36, -1, 0, 40, 1, 32, 'floor');
+    b.addLavaPit('lava_coli_core', -12, 12, -12, 12, -3.5);
+    addBox(b.blocks, 0, -0.8, 0, 10, 0.8, 28, 'grate');
+    addBox(b.blocks, 0, -0.8, 0, 28, 0.8, 10, 'grate');
+    addBox(b.blocks, 0, 0, 0, 6, 1.4, 6, 'conduit');
+    b.addPickup(0, 1.4, 0, 'overcharge');
+    const midWp = b.addWp(0, 1.9, 0);
+
+    for (const sx of [-1, 1]) {
+      addBox(b.blocks, sx * 38, 0, 0, 14, 5.2, 68, 'trim');
+      addBox(b.blocks, sx * 38, 5.2, 0, 16, 0.6, 70, 'grate');
+      addSteps(b.blocks, sx * 29, 0, -24, sx, 0, 7, 6.0, 1.2, 5.8, 'grate');
+      addSteps(b.blocks, sx * 29, 0, 24, sx, 0, 7, 6.0, 1.2, 5.8, 'grate');
+      b.addMovingLift(`lift_coli_${sx}`, sx * 26, 0, 5.5, 6.0, 0.0, 5.7, 1.15, sx > 0 ? 0 : Math.PI);
+      const balcWp = b.addWp(sx * 38, 6.2, 0);
+      b.addPickup(sx * 38, 5.8, -22, sx > 0 ? 'armor' : 'health');
+      b.addPickup(sx * 38, 5.8, 22, 'ammo');
+      b.addSpawn(sx * 48, 1.2, -38, Math.atan2(-sx, 1));
+      b.addSpawn(sx * 48, 1.2, 38, Math.atan2(-sx, -1));
+      const jpO = new THREE.Vector3(sx * 16, 0.1, sx * 16);
+      const jpT = new THREE.Vector3(sx * 35, 6.1, 0);
+      b.addJumpPad(`jp_coli_${sx}`, jpO, jpT, 3.6, 2.2);
+      const jw = b.addWp(jpO.x, 0.5, jpO.z, true);
+      b.waypoints[jw].neighbors.push(balcWp);
+      b.waypoints[jw].jumpPadTarget = balcWp;
+      b.addPulsingVent(`vent_coli_${sx}`, sx * 18, 0.0, -sx * 18, 2.5, 4.4, sx > 0 ? 0.0 : 2.2);
+    }
+    b.addTeleporter('tp_coli_1', new THREE.Vector3(0, 0.2, -48), new THREE.Vector3(38, 6.2, -16), 0x00e5ff);
+    b.addTeleporter('tp_coli_2', new THREE.Vector3(0, 0.2, 48), new THREE.Vector3(-38, 6.2, 16), 0xff5a1f);
+    b.addWp(0, 0.5, -26);
+    b.addWp(0, 0.5, 26);
+    b.addWp(-18, 0.5, 0);
+    b.addWp(18, 0.5, 0);
+    b.waypoints[midWp].neighbors.push(b.addWp(0, 0.5, 11));
+    b.addPickup(0, 0, -28, 'velocity');
+    b.addSpawn(0, 1.2, -44, Math.PI);
+    b.addSpawn(0, 1.2, 44, 0);
+    b.scatterCover(rng, 8, -28, 28, -42, -20, 0);
+    b.scatterCover(rng, 8, -28, 28, 20, 42, 0);
   }
 
   buildWaypointGraph(b.waypoints, b.teleporters, 26);
@@ -900,6 +1117,7 @@ function buildDeathmatchLevel(rng: SeededRNG, seedStr: string, stageNumber: numb
     seed: seedStr,
     mode: 'deathmatch',
     stageNumber,
+    layoutId: archetype,
     blocks: b.blocks,
     jumpPads: b.jumpPads,
     teleporters: b.teleporters,
@@ -908,16 +1126,65 @@ function buildDeathmatchLevel(rng: SeededRNG, seedStr: string, stageNumber: numb
     spawns: b.spawns,
     hazardPits: b.hazardPits,
     props: b.props,
+    movingLifts: b.movingLifts,
+    pulsingVents: b.pulsingVents,
+    encounterHubs: b.encounterHubs,
     bounds: { minX: -arenaR, maxX: arenaR, minZ: -arenaR, maxZ: arenaR, killY: -14 },
   };
 }
 
 // =========================================================================
-// 3. GAUNTLET — Multi-Directional & Stepped-Elevation Forge Hubs
+// 3. GAUNTLET — Compositional Dynamic Forge Hubs (8 Modules + Boss Sanctum)
 // =========================================================================
-function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number): LevelData {
+type GauntletRoomType =
+  | 'lava_trench'
+  | 'spire_chamber'
+  | 'split_catwalk'
+  | 'reactor_ring'
+  | 'vertical_shaft'
+  | 'crossfire_foundry'
+  | 'teleporter_vault'
+  | 'citadel_boss_sanctum';
+
+function buildGauntletLevel(
+  rng: SeededRNG,
+  seedStr: string,
+  stageNumber: number,
+  avoidLayoutId?: string
+): LevelData {
   const b = new LevelBuilder();
-  const numHubs = 3 + Math.min(2, Math.floor((stageNumber - 1) / 2));
+  const numHubs = 3 + Math.min(3, Math.floor((stageNumber - 1) / 2));
+  const isBossStage = stageNumber % 3 === 0;
+
+  const baseRoomPool: GauntletRoomType[] = [
+    'lava_trench',
+    'spire_chamber',
+    'split_catwalk',
+    'reactor_ring',
+    'vertical_shaft',
+    'crossfire_foundry',
+    'teleporter_vault',
+  ];
+
+  // Build anti-repeat hub sequence ahead of time so variable-size rooms align flush
+  const hubPlans: { hubW: number; hubD: number; roomType: GauntletRoomType }[] = [];
+  let prevRoom: GauntletRoomType | undefined = undefined;
+  for (let h = 0; h < numHubs; h++) {
+    if (isBossStage && h === numHubs - 1) {
+      hubPlans.push({ hubW: 54, hubD: 48, roomType: 'citadel_boss_sanctum' });
+    } else {
+      let choices = baseRoomPool.filter((r) => r !== prevRoom);
+      if (h === 0 && avoidLayoutId) {
+        const firstAvoid = choices.filter((r) => !avoidLayoutId.startsWith(`gauntlet_${r}_`));
+        if (firstAvoid.length > 0) choices = firstAvoid;
+      }
+      const rt = rng.pick(choices);
+      prevRoom = rt;
+      const w = rt === 'vertical_shaft' ? rng.int(40, 44) : rng.int(38, 46);
+      const d = rt === 'teleporter_vault' ? rng.int(40, 46) : rng.int(36, 44);
+      hubPlans.push({ hubW: w, hubD: d, roomType: rt });
+    }
+  }
 
   let curX = 0;
   let curY = 0;
@@ -932,24 +1199,21 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
 
   let lastCenterX = 0;
   let lastCenterZ = 0;
-  let lastHubD = 38;
+  let lastHubD = hubPlans[0].hubD;
 
   for (let h = 0; h < numHubs; h++) {
-    const hubW = rng.int(38, 46);
-    const hubD = rng.int(36, 44);
-    const roomType = rng.pick(['lava_trench', 'spire_chamber', 'split_catwalk'] as const);
+    const { hubW, hubD, roomType } = hubPlans[h];
     const platSide = h % 2 === 0 ? -1 : 1;
+    const hubSpawns: THREE.Vector3[] = [];
 
     minBX = Math.min(minBX, curX - hubW / 2 - 15);
     maxBX = Math.max(maxBX, curX + hubW / 2 + 15);
     minBZ = Math.min(minBZ, curZ - hubD / 2 - 20);
     maxBZ = Math.max(maxBZ, curZ + hubD / 2 + 20);
 
-    // Tall 18m brutalist outer fortress walls (open skybox above)
     // Entry doorway is on the side we entered from (`prevDir` opposite)
     const entrySide = h === 0 ? 'NONE' : prevDir === 'N' ? 'S' : prevDir === 'W' ? 'E' : 'W';
 
-    // Choose exit direction for h < numHubs - 1 (always N, or W/E L-turn if we came from N)
     let nextDir: 'N' | 'W' | 'E' = 'N';
     if (h < numHubs - 1) {
       if (prevDir === 'N' && h > 0) {
@@ -960,7 +1224,6 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
     }
     const exitSide = h === numHubs - 1 ? 'NONE' : nextDir;
 
-    // Build perimeter walls leaving 12m doorways for entrySide and exitSide
     const buildWallWithDoor = (side: 'N' | 'S' | 'W' | 'E', hasDoor: boolean) => {
       const doorW = 12;
       if (side === 'N' || side === 'S') {
@@ -992,10 +1255,10 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
     buildWallWithDoor('E', entrySide === 'E' || exitSide === 'E');
 
     if (h === 0) {
-      b.addSpawn(curX, curY + 1.2, curZ + hubD * 0.3, 0);
+      b.addSpawn(curX, curY + 1.2, curZ + hubD * 0.34, 0);
     }
 
-    // Room Floor & Verticality by Forge Hub roomType
+    // Room Floor, Verticality & Safe Enemy Spawn Anchors per Module
     if (roomType === 'lava_trench') {
       const lavaSide = -platSide;
       const sideW = hubW / 2 - 6.5;
@@ -1031,6 +1294,12 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
       b.waypoints[floorWp].neighbors.push(jpWp);
       b.addPickup(platX, curY + platH + 0.6, curZ, h === 1 ? 'overcharge' : 'armor');
       b.addPickup(curX - platSide * 3, curY, curZ - 5, h % 2 === 0 ? 'health' : 'ammo');
+      hubSpawns.push(
+        new THREE.Vector3(platX, curY + platH + 0.8, curZ),
+        new THREE.Vector3(curX, curY + 0.6, curZ - 6),
+        new THREE.Vector3(wingCX, curY + 0.6, curZ - 11),
+        new THREE.Vector3(curX + platSide * 5, curY + 0.6, curZ + 8)
+      );
     } else if (roomType === 'spire_chamber') {
       addBox(b.blocks, curX, curY - 1, curZ, hubW, 1, hubD, 'floor');
       const platH = 5.0;
@@ -1053,8 +1322,13 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
       b.addPickup(curX, curY + platH + 0.6, curZ, h === 1 ? 'overcharge' : 'armor');
       b.addPickup(curX - 10, curY, curZ + 10, 'health');
       b.addPickup(curX + 10, curY, curZ - 10, 'ammo');
-    } else {
-      // split_catwalk: Central lava pit spanned by elevated catwalk + bridge_truss
+      hubSpawns.push(
+        new THREE.Vector3(curX, curY + platH + 0.8, curZ),
+        new THREE.Vector3(curX - 11, curY + 0.6, curZ - 6),
+        new THREE.Vector3(curX + 11, curY + 0.6, curZ - 6),
+        new THREE.Vector3(curX - 9, curY + 0.6, curZ + 8)
+      );
+    } else if (roomType === 'split_catwalk') {
       addBox(b.blocks, curX, curY - 1, curZ + hubD / 4 + 3, hubW, 1, hubD / 2 - 6, 'floor');
       addBox(b.blocks, curX, curY - 1, curZ - hubD / 4 - 3, hubW, 1, hubD / 2 - 6, 'floor');
       addBox(b.blocks, curX - hubW / 2 + 5, curY - 1, curZ, 10, 1, 12, 'floor');
@@ -1076,6 +1350,142 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
       b.addWp(curX, curY + 0.5, curZ);
       b.addWp(curX, curY + 0.5, curZ + 11);
       b.addWp(curX, curY + 0.5, curZ - 11);
+      hubSpawns.push(
+        new THREE.Vector3(curX - (hubW / 2 - 6), curY + 4.6, curZ),
+        new THREE.Vector3(curX + (hubW / 2 - 6), curY + 4.6, curZ),
+        new THREE.Vector3(curX - 8, curY + 0.6, curZ - 10),
+        new THREE.Vector3(curX + 8, curY + 0.6, curZ - 10)
+      );
+    } else if (roomType === 'reactor_ring') {
+      // Elevated central ring with hydraulic moving lift + lower floor perimeter
+      addBox(b.blocks, curX, curY - 1, curZ, hubW, 1, hubD, 'floor');
+      addBox(b.blocks, curX, curY, curZ, 9, 4.8, 9, 'conduit');
+      addBox(b.blocks, curX, curY + 4.8, curZ, 12, 0.6, 12, 'trim');
+      b.addProp('energy_pylon', curX, curY + 5.4, curZ);
+      b.addMovingLift(`lift_rr_${h}`, curX + platSide * 10, curZ, 5.0, 5.0, curY + 0.1, curY + 5.1, 1.1, 0);
+      addSteps(b.blocks, curX - platSide * 11, curY, curZ + 7, 0, -1, 7, 4.5, 1.1, 5.0, 'grate');
+      addBox(b.blocks, curX - platSide * 11, curY + 4.8, curZ, 5.5, 0.6, 10, 'grate');
+      addBox(b.blocks, curX - platSide * 6, curY + 4.8, curZ, 8, 0.6, 4.5, 'grate');
+      b.addPickup(curX, curY + 5.4, curZ, h % 2 === 0 ? 'overcharge' : 'armor');
+      b.addPickup(curX + 11, curY, curZ - 10, 'health');
+      b.addPickup(curX - 11, curY, curZ - 10, 'ammo');
+      b.addWp(curX, curY + 5.8, curZ - 4);
+      b.addWp(curX - 10, curY + 0.5, curZ - 8);
+      b.addWp(curX + 10, curY + 0.5, curZ + 8);
+      hubSpawns.push(
+        new THREE.Vector3(curX, curY + 5.6, curZ - 3.5),
+        new THREE.Vector3(curX - 12, curY + 0.6, curZ - 9),
+        new THREE.Vector3(curX + 12, curY + 0.6, curZ - 9),
+        new THREE.Vector3(curX - platSide * 11, curY + 5.6, curZ)
+      );
+    } else if (roomType === 'vertical_shaft') {
+      // Dual flanking hydraulic lifts + upper connecting gantry + central pulsing plasma vent
+      addBox(b.blocks, curX, curY - 1, curZ, hubW, 1, hubD, 'floor');
+      b.addPulsingVent(`vent_vs_${h}`, curX, curY, curZ, 2.8, 4.4, 0);
+      addBox(b.blocks, curX, curY + 4.4, curZ - 4, hubW - 14, 0.6, 6.0, 'grate');
+      b.addProp('bridge_truss', curX, curY + 5.0, curZ - 4, Math.PI / 2, 1.1, 1.0, 2.4);
+      b.addMovingLift(`lift_vs_l_${h}`, curX - (hubW / 2 - 5), curZ - 4, 5.2, 5.5, curY + 0.1, curY + 4.8, 1.15, 0);
+      b.addMovingLift(`lift_vs_r_${h}`, curX + (hubW / 2 - 5), curZ - 4, 5.2, 5.5, curY + 0.1, curY + 4.8, 1.15, Math.PI);
+      const midTop = b.addWp(curX, curY + 5.3, curZ - 4);
+      const jpO = new THREE.Vector3(curX, curY + 0.1, curZ + 10);
+      const jpT = new THREE.Vector3(curX, curY + 5.2, curZ - 4);
+      b.addJumpPad(`jp_vs_${h}`, jpO, jpT, 3.2, 2.2);
+      const jw = b.addWp(jpO.x, curY + 0.5, jpO.z, true);
+      b.waypoints[jw].neighbors.push(midTop);
+      b.waypoints[jw].jumpPadTarget = midTop;
+      b.addPickup(curX, curY + 5.0, curZ - 4, 'overcharge');
+      b.addPickup(curX - 11, curY, curZ + 8, 'health');
+      b.addPickup(curX + 11, curY, curZ - 11, 'armor');
+      b.addWp(curX - 10, curY + 0.5, curZ + 8);
+      b.addWp(curX + 10, curY + 0.5, curZ - 10);
+      hubSpawns.push(
+        new THREE.Vector3(curX, curY + 5.2, curZ - 4),
+        new THREE.Vector3(curX - 12, curY + 0.6, curZ - 9),
+        new THREE.Vector3(curX + 12, curY + 0.6, curZ - 9),
+        new THREE.Vector3(curX, curY + 0.6, curZ - 12)
+      );
+    } else if (roomType === 'crossfire_foundry') {
+      // 4-pillar industrial coliseum + 2 pulsing plasma vents + central high platform
+      addBox(b.blocks, curX, curY - 1, curZ, hubW, 1, hubD, 'floor');
+      for (const [px, pz] of [[-9, -8], [9, -8], [-9, 8], [9, 8]] as [number, number][]) {
+        addBox(b.blocks, curX + px, curY, curZ + pz, 2.6, 7.2, 2.6, 'steel');
+        b.addProp('energy_pylon', curX + px, curY + 7.2, curZ + pz, 0, 0.85, 0.85, 0.85);
+      }
+      b.addPulsingVent(`vent_cf_1_${h}`, curX - 12, curY, curZ, 2.4, 4.2, 0.0);
+      b.addPulsingVent(`vent_cf_2_${h}`, curX + 12, curY, curZ, 2.4, 4.2, 2.1);
+      addBox(b.blocks, curX, curY, curZ, 7.5, 2.6, 7.5, 'trim');
+      addSteps(b.blocks, curX, curY, curZ + 7.2, 0, -1, 4, 4.5, 0.9, 2.6, 'grate');
+      b.addPickup(curX, curY + 2.6, curZ, 'velocity');
+      b.addPickup(curX - 14, curY, curZ - 10, 'armor');
+      b.addPickup(curX + 14, curY, curZ + 10, 'health');
+      b.addWp(curX, curY + 3.0, curZ);
+      b.addWp(curX - 13, curY + 0.5, curZ - 9);
+      b.addWp(curX + 13, curY + 0.5, curZ + 9);
+      hubSpawns.push(
+        new THREE.Vector3(curX, curY + 2.8, curZ),
+        new THREE.Vector3(curX - 13, curY + 0.6, curZ - 11),
+        new THREE.Vector3(curX + 13, curY + 0.6, curZ - 11),
+        new THREE.Vector3(curX + 12, curY + 0.6, curZ + 9)
+      );
+    } else if (roomType === 'teleporter_vault') {
+      // Dual flanking terraces + teleporter link + center pulsing conduit + lift
+      addBox(b.blocks, curX, curY - 1, curZ, hubW, 1, hubD, 'floor');
+      for (const s of [-1, 1]) {
+        const bx = curX + s * (hubW * 0.28);
+        addBox(b.blocks, bx, curY, curZ - 4, 10, 4.2, 16, 'trim');
+        addBox(b.blocks, bx, curY + 4.2, curZ - 4, 11, 0.5, 17, 'grate');
+        b.addWp(bx, curY + 5.0, curZ - 4);
+      }
+      addSteps(b.blocks, curX - hubW * 0.28, curY, curZ + 11, 0, -1, 6, 5.0, 1.1, 4.4, 'grate');
+      b.addMovingLift(`lift_tv_${h}`, curX + hubW * 0.28, curZ + 8, 5.0, 5.0, curY + 0.1, curY + 4.4, 1.15, 0);
+      b.addTeleporter(
+        `tp_tv_${h}`,
+        new THREE.Vector3(curX - hubW * 0.28, curY + 4.9, curZ - 9),
+        new THREE.Vector3(curX + hubW * 0.28, curY + 5.1, curZ - 9),
+        0x00e5ff
+      );
+      b.addPulsingVent(`vent_tv_${h}`, curX, curY, curZ, 2.6, 4.6, 1.1);
+      b.addPickup(curX + hubW * 0.28, curY + 4.7, curZ - 4, 'overcharge');
+      b.addPickup(curX - hubW * 0.28, curY + 4.7, curZ - 4, 'armor');
+      b.addPickup(curX, curY, curZ + 10, 'health');
+      b.addWp(curX, curY + 0.5, curZ);
+      b.addWp(curX, curY + 0.5, curZ + 10);
+      hubSpawns.push(
+        new THREE.Vector3(curX + hubW * 0.28, curY + 5.0, curZ - 4),
+        new THREE.Vector3(curX - hubW * 0.28, curY + 5.0, curZ - 4),
+        new THREE.Vector3(curX - 6, curY + 0.6, curZ - 12),
+        new THREE.Vector3(curX + 6, curY + 0.6, curZ - 12)
+      );
+    } else {
+      // citadel_boss_sanctum: Grand Champion Arena on every 3rd stage (Stage 3, 6, 9...)
+      addBox(b.blocks, curX, curY - 1, curZ, hubW, 1, hubD, 'floor');
+      // Raised Boss Dais (Y=2.2) at north end + twin flanking upper galleries (Y=5.2)
+      addBox(b.blocks, curX, curY, curZ - 8, 16, 2.0, 14, 'conduit');
+      addBox(b.blocks, curX, curY + 2.0, curZ - 8, 18, 0.5, 16, 'trim');
+      addSteps(b.blocks, curX, curY, curZ + 4, 0, -1, 5, 8.0, 1.1, 2.5, 'grate');
+      b.addProp('tower_crown', curX, curY + 1.0, curZ - 8, 0, 1.3, 0.7, 1.2);
+      for (const s of [-1, 1]) {
+        const gx = curX + s * 20;
+        addBox(b.blocks, gx, curY, curZ, 8, 4.8, 28, 'steel');
+        addBox(b.blocks, gx, curY + 4.8, curZ, 10, 0.6, 30, 'grate');
+        b.addMovingLift(`lift_boss_${h}_${s}`, curX + s * 12, curZ + 8, 5.0, 5.0, curY + 0.1, curY + 5.2, 1.1, s > 0 ? 0 : Math.PI);
+        b.addPickup(gx, curY + 5.4, curZ, s > 0 ? 'armor' : 'health');
+        b.addWp(gx, curY + 5.8, curZ);
+        b.addPulsingVent(`vent_boss_${h}_${s}`, curX + s * 11, curY, curZ - 13, 2.5, 4.2, s > 0 ? 0 : 2.1);
+        b.addProp('energy_pylon', curX + s * 14, curY, curZ - 18);
+      }
+      b.addPickup(curX, curY + 2.5, curZ - 8, 'overcharge');
+      b.addPickup(curX - 10, curY, curZ + 12, 'ammo');
+      b.addPickup(curX + 10, curY, curZ + 12, 'velocity');
+      b.addWp(curX, curY + 2.8, curZ - 8);
+      b.addWp(curX, curY + 0.5, curZ + 10);
+      hubSpawns.push(
+        new THREE.Vector3(curX, curY + 2.8, curZ - 8),
+        new THREE.Vector3(curX - 14, curY + 0.6, curZ - 4),
+        new THREE.Vector3(curX + 14, curY + 0.6, curZ - 4),
+        new THREE.Vector3(curX - 20, curY + 5.8, curZ),
+        new THREE.Vector3(curX + 20, curY + 5.8, curZ)
+      );
     }
 
     b.addProp('pipes_cluster', curX - hubW / 2 + 1.2, curY + 1.0, curZ - 6, Math.PI / 2, 1.2, 1.3, 1.2);
@@ -1088,11 +1498,71 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
     lastCenterZ = curZ;
     lastHubD = hubD;
 
-    // Connect to next Forge Hub with optional stepped elevation change!
+    // Exit doorway energy barrier (inactive until Encounter Director locks this hub)
+    let doorBlockIndex: number | undefined;
+    let doorPos: THREE.Vector3 | undefined;
+    let doorRotY = 0;
+    const doorWidth = 12;
+
     if (h < numHubs - 1) {
-      const corrLen = rng.int(20, 26);
+      if (nextDir === 'N') {
+        doorPos = new THREE.Vector3(curX, curY, curZ - hubD / 2);
+        doorRotY = 0;
+        doorBlockIndex = b.blocks.length;
+        b.blocks.push({
+          minX: curX - doorWidth / 2,
+          maxX: curX + doorWidth / 2,
+          minY: -999,
+          maxY: -998,
+          minZ: curZ - hubD / 2 - 0.8,
+          maxZ: curZ - hubD / 2 + 0.8,
+          material: 'conduit',
+        });
+      } else {
+        const sx = nextDir === 'E' ? 1 : -1;
+        doorPos = new THREE.Vector3(curX + sx * (hubW / 2), curY, curZ);
+        doorRotY = Math.PI / 2;
+        doorBlockIndex = b.blocks.length;
+        b.blocks.push({
+          minX: curX + sx * (hubW / 2) - 0.8,
+          maxX: curX + sx * (hubW / 2) + 0.8,
+          minY: -999,
+          maxY: -998,
+          minZ: curZ - doorWidth / 2,
+          maxZ: curZ + doorWidth / 2,
+          material: 'conduit',
+        });
+      }
+    }
+
+    const isBoss = roomType === 'citadel_boss_sanctum';
+    b.encounterHubs.push({
+      id: `hub_${h}`,
+      index: h,
+      roomType,
+      center: new THREE.Vector3(curX, curY, curZ),
+      minX: curX - hubW / 2 + 1.5,
+      maxX: curX + hubW / 2 - 1.5,
+      minZ: curZ - hubD / 2 + 1.5,
+      maxZ: curZ + hubD / 2 - 1.5,
+      floorY: curY,
+      doorBlockIndex,
+      doorPos,
+      doorRotY,
+      doorWidth,
+      spawnPoints: hubSpawns,
+      state: 'pending',
+      wavesTotal: isBoss ? 2 : h === 0 ? 1 : 2,
+      wavesSpawned: 0,
+      isBossHub: isBoss,
+    });
+
+    // Connect to next Forge Hub flush using nextHub's exact dimensions
+    if (h < numHubs - 1) {
+      const nextPlan = hubPlans[h + 1];
+      const corrLen = rng.int(18, 24);
       const corrW = 12;
-      const elevDelta = rng.chance(0.5) ? (curY > 0 ? -3.5 : 3.5) : 0;
+      const elevDelta = rng.chance(0.45) ? (curY > 0 ? -3.5 : 3.5) : 0;
       const nextY = curY + elevDelta;
       const lowY = Math.min(curY, nextY);
 
@@ -1107,7 +1577,7 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
         }
         b.addWp(curX, (curY + nextY) / 2 + 0.5, midZ);
         b.addPickup(curX, Math.max(curY, nextY), midZ, 'ammo');
-        curZ = curZ - hubD / 2 - corrLen - hubD / 2;
+        curZ = curZ - hubD / 2 - corrLen - nextPlan.hubD / 2;
       } else {
         const sx = nextDir === 'E' ? 1 : -1;
         const midX = curX + sx * (hubW / 2 + corrLen / 2);
@@ -1120,14 +1590,14 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
         }
         b.addWp(midX, (curY + nextY) / 2 + 0.5, curZ);
         b.addPickup(midX, Math.max(curY, nextY), curZ, 'ammo');
-        curX = curX + sx * (hubW / 2 + corrLen + hubW / 2);
+        curX = curX + sx * (hubW / 2 + corrLen + nextPlan.hubW / 2);
       }
       curY = nextY;
       prevDir = nextDir;
     }
   }
 
-  const extractionPos = new THREE.Vector3(lastCenterX, curY + 1.2, lastCenterZ - lastHubD * 0.25);
+  const extractionPos = new THREE.Vector3(lastCenterX, curY + 1.2, lastCenterZ - lastHubD * 0.34);
   b.addWp(extractionPos.x, extractionPos.y, extractionPos.z);
   buildWaypointGraph(b.waypoints, b.teleporters, 28);
 
@@ -1135,6 +1605,7 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
     seed: seedStr,
     mode: 'gauntlet',
     stageNumber,
+    layoutId: `gauntlet_${hubPlans.map((p) => p.roomType).join('_')}`,
     blocks: b.blocks,
     jumpPads: b.jumpPads,
     teleporters: b.teleporters,
@@ -1143,20 +1614,28 @@ function buildGauntletLevel(rng: SeededRNG, seedStr: string, stageNumber: number
     spawns: b.spawns,
     hazardPits: b.hazardPits,
     props: b.props,
+    movingLifts: b.movingLifts,
+    pulsingVents: b.pulsingVents,
+    encounterHubs: b.encounterHubs,
     extractionPos,
     bounds: { minX: minBX, maxX: maxBX, minZ: minBZ, maxZ: maxBZ, killY: curY - 16 },
   };
 }
 
-export function generateLevel(mode: GameModeType, seedStr: string, stageNumber = 1): LevelData {
+export function generateLevel(
+  mode: GameModeType,
+  seedStr: string,
+  stageNumber = 1,
+  avoidLayoutId?: string
+): LevelData {
   for (let attempt = 0; attempt < 6; attempt++) {
     const rng = new SeededRNG(`${seedStr}-S${stageNumber}-${mode}-A${attempt}`);
     const level =
       mode === 'ctf'
-        ? buildCTFLevel(rng, seedStr, stageNumber)
+        ? buildCTFLevel(rng, seedStr, stageNumber, avoidLayoutId)
         : mode === 'deathmatch'
-          ? buildDeathmatchLevel(rng, seedStr, stageNumber)
-          : buildGauntletLevel(rng, seedStr, stageNumber);
+          ? buildDeathmatchLevel(rng, seedStr, stageNumber, avoidLayoutId)
+          : buildGauntletLevel(rng, seedStr, stageNumber, avoidLayoutId);
 
     if (validateLevelPlayability(level)) {
       return level;
@@ -1166,8 +1645,8 @@ export function generateLevel(mode: GameModeType, seedStr: string, stageNumber =
   // Deterministic final fallback
   const fallbackRng = new SeededRNG(`${seedStr}-S${stageNumber}-${mode}-SAFE`);
   return mode === 'ctf'
-    ? buildCTFLevel(fallbackRng, seedStr, stageNumber)
+    ? buildCTFLevel(fallbackRng, seedStr, stageNumber, avoidLayoutId)
     : mode === 'deathmatch'
-      ? buildDeathmatchLevel(fallbackRng, seedStr, stageNumber)
-      : buildGauntletLevel(fallbackRng, seedStr, stageNumber);
+      ? buildDeathmatchLevel(fallbackRng, seedStr, stageNumber, avoidLayoutId)
+      : buildGauntletLevel(fallbackRng, seedStr, stageNumber, avoidLayoutId);
 }

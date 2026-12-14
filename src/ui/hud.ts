@@ -5,8 +5,14 @@ import { WEAPON_ORDER, WEAPONS } from '../weapons/weapons';
 export class HUD {
   private root: HTMLElement;
   private damageVig: HTMLElement;
+  private damageDir: HTMLElement;
   private hitmarker: HTMLElement;
   private topBar: HTMLElement;
+  private metaBar: HTMLElement;
+  private bossBar: HTMLElement;
+  private bossName: HTMLElement;
+  private bossHpText: HTMLElement;
+  private bossFill: HTMLElement;
   private announcement: HTMLElement;
   private killFeed: HTMLElement;
   private hpVal: HTMLElement;
@@ -23,9 +29,15 @@ export class HUD {
     this.root.classList.add('hidden');
     this.root.innerHTML = `
       <div class="damage-vignette" id="hud-dmg"></div>
+      <div class="hud-dmg-dir" id="hud-dmg-dir"></div>
       <div class="crosshair"></div>
       <div class="hitmarker" id="hud-hit"></div>
       <div class="hud-top-bar" id="hud-top"></div>
+      <div class="hud-meta" id="hud-meta"></div>
+      <div class="hud-boss-bar hidden" id="hud-boss-bar">
+        <div class="hud-boss-label"><span id="hud-boss-name">OVERLORD</span><span id="hud-boss-hp">500/500</span></div>
+        <div class="hud-boss-track"><div class="hud-boss-fill" id="hud-boss-fill"></div></div>
+      </div>
       <div class="hud-announcement" id="hud-ann"></div>
       <div class="hud-killfeed" id="hud-kf"></div>
       <div class="hud-bottom-left">
@@ -52,8 +64,14 @@ export class HUD {
     parent.appendChild(this.root);
 
     this.damageVig = this.root.querySelector('#hud-dmg')!;
+    this.damageDir = this.root.querySelector('#hud-dmg-dir')!;
     this.hitmarker = this.root.querySelector('#hud-hit')!;
     this.topBar = this.root.querySelector('#hud-top')!;
+    this.metaBar = this.root.querySelector('#hud-meta')!;
+    this.bossBar = this.root.querySelector('#hud-boss-bar')!;
+    this.bossName = this.root.querySelector('#hud-boss-name')!;
+    this.bossHpText = this.root.querySelector('#hud-boss-hp')!;
+    this.bossFill = this.root.querySelector('#hud-boss-fill')!;
     this.announcement = this.root.querySelector('#hud-ann')!;
     this.killFeed = this.root.querySelector('#hud-kf')!;
     this.hpVal = this.root.querySelector('#hud-hp')!;
@@ -192,7 +210,17 @@ export class HUD {
     this.ammoVal.textContent = `${state.ammo} / ${state.maxAmmo}`;
 
     this.damageVig.style.opacity = String(Math.min(1, state.damageFlash * 2));
-    this.hitmarker.className = 'hitmarker' + (state.hitMarker === 2 ? ' kill' : state.hitMarker === 1 ? ' hit' : '');
+    this.damageDir.style.opacity = String(state.damageDirAlpha);
+    this.damageDir.style.transform = `rotate(${state.damageDirAngle}rad)`;
+    this.hitmarker.className =
+      'hitmarker' +
+      (state.hitMarker === 3
+        ? ' crit'
+        : state.hitMarker === 2
+        ? ' kill'
+        : state.hitMarker === 1
+        ? ' hit'
+        : '');
 
     if (state.mode === 'gauntlet') {
       this.topBar.textContent = state.extractionReady
@@ -200,11 +228,27 @@ export class HUD {
         : `STAGE ${state.stage} — HOSTILES REMAINING: ${state.enemiesRemaining}`;
     } else if (state.mode === 'deathmatch') {
       const top = state.scores[0];
-      this.topBar.textContent = `DEATHMATCH // LEADER: ${top?.name ?? 'YOU'} (${top?.kills ?? 0}/${state.fragLimit})`;
+      this.topBar.textContent = `DEATHMATCH STG ${state.stage} // LEADER: ${top?.name ?? 'YOU'} (${top?.kills ?? 0}/${state.fragLimit})`;
     } else {
-      this.topBar.textContent = `CTF // BLUE ${state.blueScore} — ${state.redScore} RED${
+      this.topBar.textContent = `CTF STG ${state.stage} // BLUE ${state.blueScore} — ${state.redScore} RED${
         state.carryingFlag !== 'none' ? ' [CARRYING FLAG!]' : ''
       }`;
+    }
+
+    const parts = [state.themeName, state.mutatorName];
+    if (state.hubProgress) parts.push(state.hubProgress);
+    if (state.invulnActive) parts.push('SPAWN SHIELD');
+    this.metaBar.textContent = parts.join(' // ');
+
+    if (state.boss) {
+      this.bossBar.classList.remove('hidden');
+      this.bossBar.classList.toggle('phase2', state.boss.phase2);
+      this.bossName.textContent = state.boss.phase2 ? `${state.boss.name} [ENRAGED]` : state.boss.name;
+      this.bossHpText.textContent = `${state.boss.health}/${state.boss.maxHealth}`;
+      const pct = Math.max(0, Math.min(100, (state.boss.health / Math.max(1, state.boss.maxHealth)) * 100));
+      this.bossFill.style.width = `${pct}%`;
+    } else {
+      this.bossBar.classList.add('hidden');
     }
 
     this.announcement.textContent = state.announcement;

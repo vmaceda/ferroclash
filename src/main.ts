@@ -2,6 +2,7 @@ import './style.css';
 import { soundEngine } from './engine/audio';
 import { GameModeType, GameSettings } from './engine/types';
 import { AUGMENTS_POOL, GameWorld } from './modes/gameWorld';
+import { ROTATING_MUTATORS } from './procgen/mutators';
 import { randomSeedString } from './procgen/rng';
 import { HUD } from './ui/hud';
 
@@ -19,6 +20,7 @@ const settings: GameSettings = {
   lookAssistStrength: 0.75,
   sfxVolume: 0.42,
   musicVolume: 0.75,
+  mutatorPreference: 'auto',
 };
 
 const buildLabel = `BUILD #${__BUILD_NUMBER__} • ${__BUILD_SHA__}`;
@@ -96,6 +98,14 @@ menuOverlay.innerHTML = `
           <option value="auto" selected>AUTO</option>
           <option value="on">ALWAYS ON</option>
           <option value="off">OFF</option>
+        </select>
+      </div>
+      <div class="row">
+        <span>STAGE MUTATOR</span>
+        <select id="sel-mutator" class="btn" style="padding:6px 10px;font-size:0.78rem;">
+          <option value="auto" selected>AUTO (STAGE 2+)</option>
+          <option value="none">STANDARD (NONE)</option>
+          ${ROTATING_MUTATORS.map((m) => `<option value="${m.id}">${m.name}</option>`).join('')}
         </select>
       </div>
       <div class="row">
@@ -179,6 +189,7 @@ endOverlay.innerHTML = `
   <div class="panel" style="max-width:480px;">
     <div class="hazard-bar"></div>
     <div id="end-scores" style="margin-bottom:14px;font-size:0.9rem;"></div>
+    <button class="btn btn-primary hidden" id="btn-next-stage" style="width:100%;margin-bottom:10px;background:#16a34a;">NEXT STAGE</button>
     <button class="btn btn-primary" id="btn-rematch">PLAY AGAIN</button>
     <button class="btn" id="btn-end-menu" style="width:100%;margin-top:10px;">MAIN MENU</button>
   </div>
@@ -279,9 +290,15 @@ menuOverlay.querySelector('#sel-quality')!.addEventListener('change', (e) => {
   world.applyQuality();
 });
 
+menuOverlay.querySelector('#sel-mutator')!.addEventListener('change', (e) => {
+  soundEngine.playUiClick();
+  settings.mutatorPreference = (e.target as HTMLSelectElement).value as GameSettings['mutatorPreference'];
+});
+
 menuOverlay.querySelector('#btn-launch')!.addEventListener('click', () => {
   settings.quality = (menuOverlay.querySelector('#sel-quality') as HTMLSelectElement).value as GameSettings['quality'];
   settings.mobileControls = (menuOverlay.querySelector('#sel-touch') as HTMLSelectElement).value as GameSettings['mobileControls'];
+  settings.mutatorPreference = (menuOverlay.querySelector('#sel-mutator') as HTMLSelectElement).value as GameSettings['mutatorPreference'];
   settings.mobileAutoFire = (menuOverlay.querySelector('#chk-autofire') as HTMLInputElement).checked;
   world.applyQuality();
   soundEngine.init();
@@ -328,6 +345,13 @@ pauseOverlay.querySelector('#btn-quit')!.addEventListener('click', () => {
   world.initMenuShowcase(selectedMode, currentSeed);
 });
 
+endOverlay.querySelector('#btn-next-stage')!.addEventListener('click', () => {
+  soundEngine.playUiLaunch();
+  endOverlay.classList.add('hidden');
+  world.startMatch(selectedMode, world.seed, world.stage + 1);
+  world.input.requestPointerLock();
+});
+
 endOverlay.querySelector('#btn-rematch')!.addEventListener('click', () => {
   soundEngine.playUiLaunch();
   endOverlay.classList.add('hidden');
@@ -365,25 +389,44 @@ let augmentChoicesShown = false;
 
 function showAugmentChoices() {
   augmentChoicesShown = true;
+  let remaining = Math.max(1, world.pendingAugmentPicks);
+  const pool = [...AUGMENTS_POOL].sort(() => Math.random() - 0.5);
+  const sub = augmentOverlay.querySelector('.subtitle')!;
   const container = augmentOverlay.querySelector('#augment-choices')!;
-  const shuffled = [...AUGMENTS_POOL].sort(() => Math.random() - 0.5).slice(0, 3);
-  container.innerHTML = '';
-  for (const aug of shuffled) {
-    const btn = document.createElement('button');
-    btn.className = 'btn';
-    btn.style.textAlign = 'left';
-    btn.innerHTML = `<div style="color:#ff5a1f;font-size:1.05rem;">${aug.name}</div><div style="font-size:0.8rem;color:#cbd5e1;margin-top:4px;">${aug.description}</div>`;
-    btn.addEventListener('mouseenter', () => soundEngine.playUiHover());
-    btn.addEventListener('click', () => {
-      soundEngine.playUiLaunch();
-      aug.apply(world.player.augments);
-      augmentOverlay.classList.add('hidden');
-      augmentChoicesShown = false;
-      world.startMatch('gauntlet', world.seed, world.stage + 1);
-      world.input.requestPointerLock();
-    });
-    container.appendChild(btn);
-  }
+
+  const renderChoices = () => {
+    sub.textContent =
+      remaining > 1
+        ? `BOSS REWARD — SELECT ${remaining} AUGMENTS (${remaining} LEFT)`
+        : 'SELECT AN ARENA AUGMENT FOR THE NEXT STAGE';
+    const picks = pool.slice(0, 3);
+    container.innerHTML = '';
+    for (const aug of picks) {
+      const btn = document.createElement('button');
+      btn.className = 'btn';
+      btn.style.textAlign = 'left';
+      btn.innerHTML = `<div style="color:#ff5a1f;font-size:1.05rem;">${aug.name}</div><div style="font-size:0.8rem;color:#cbd5e1;margin-top:4px;">${aug.description}</div>`;
+      btn.addEventListener('mouseenter', () => soundEngine.playUiHover());
+      btn.addEventListener('click', () => {
+        soundEngine.playUiLaunch();
+        aug.apply(world.player.augments);
+        const idx = pool.indexOf(aug);
+        if (idx >= 0) pool.splice(idx, 1);
+        remaining--;
+        if (remaining > 0 && pool.length > 0) {
+          renderChoices();
+          return;
+        }
+        augmentOverlay.classList.add('hidden');
+        augmentChoicesShown = false;
+        world.startMatch('gauntlet', world.seed, world.stage + 1);
+        world.input.requestPointerLock();
+      });
+      container.appendChild(btn);
+    }
+  };
+
+  renderChoices();
   augmentOverlay.classList.remove('hidden');
 }
 
@@ -445,6 +488,13 @@ function loop(now: number) {
   if (state.matchOver) {
     endOverlay.classList.remove('hidden');
     endOverlay.querySelector('#end-title')!.textContent = state.winnerText;
+    const nextBtn = endOverlay.querySelector('#btn-next-stage') as HTMLButtonElement;
+    if (state.stageWon && state.mode !== 'gauntlet') {
+      nextBtn.textContent = `NEXT STAGE (STAGE ${state.stage + 1})`;
+      nextBtn.classList.remove('hidden');
+    } else {
+      nextBtn.classList.add('hidden');
+    }
     endOverlay.querySelector('#end-scores')!.innerHTML = state.scores
       .map((s) => `<div class="row"><span>${s.name}</span><span>${s.kills} K / ${s.deaths} D</span></div>`)
       .join('');

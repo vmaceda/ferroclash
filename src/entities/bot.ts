@@ -7,6 +7,13 @@ import { AABB, JumpPad, Team, Waypoint } from '../engine/types';
 import { ArchetypeId, getArchetypeTexture } from '../procgen/sprites';
 
 export type BotAnimState = 'idle' | 'run' | 'attack' | 'hit' | 'death';
+export type BotAttackKind =
+  | 'trooper_burst'
+  | 'shredder_slash'
+  | 'bastion_flak'
+  | 'bastion_mortar'
+  | 'wraith_rail'
+  | 'gladiator_shotgun';
 
 const enemyTemplates = new Map<ArchetypeId, THREE.Object3D>();
 const enemyClips = new Map<string, THREE.AnimationClip>();
@@ -156,11 +163,23 @@ export class BotEntity {
   private mixer: THREE.AnimationMixer | null = null;
   private animActions = new Map<BotAnimState, THREE.AnimationAction>();
   private currentAnim: BotAnimState | null = null;
+  public isBoss = false;
+  public bossPhase2 = false;
+  public bossName = '';
+  public visualScale = 1;
+  private bossLight: THREE.PointLight | null = null;
   private tex: THREE.CanvasTexture;
   private animTimer = 0;
   private attackFlash = 0;
   private painFlash = 0;
   private fireCooldown = 1.0;
+  private burstRemaining = 0;
+  private burstTimer = 0;
+  private leapCooldown = 0;
+  private bastionShotCount = 0;
+  private telegraphTimer = 0;
+  private telegraphTargetPos = new THREE.Vector3();
+  private laserLine: THREE.Line | null = null;
   private strafeDir = 1;
   private strafeTimer = 0;
   private currentWaypoint = -1;
@@ -295,6 +314,21 @@ export class BotEntity {
     }
   }
 
+  configureAsBoss(title: string, stageNumber: number): void {
+    this.isBoss = true;
+    this.bossPhase2 = false;
+    this.bossName = title;
+    this.visualScale = 1.55;
+    this.maxHealth = 450 + stageNumber * 80;
+    this.health = this.maxHealth;
+    this.radius = 0.92;
+    this.height = 3.1;
+    if (!this.bossLight) {
+      this.bossLight = new THREE.PointLight(getBotAccentHex(this.archetype), 4.2, 13);
+      this.sceneRef.add(this.bossLight);
+    }
+  }
+
   spawnAt(pos: THREE.Vector3, yaw = 0): void {
     this.pos.copy(pos);
     this.vel.set(0, 0, 0);
@@ -302,6 +336,9 @@ export class BotEntity {
     this.health = this.maxHealth;
     this.lastOverkill = 0;
     this.deathCorpseTimer = 0;
+    this.burstRemaining = 0;
+    this.telegraphTimer = 0;
+    if (this.laserLine) this.laserLine.visible = false;
     this.alive = true;
     this.carryingFlag = 'none';
     this.mesh.visible = !this.model3D;
@@ -317,11 +354,19 @@ export class BotEntity {
     this.health -= amount;
     this.painFlash = 0.24;
     if (knockback) this.vel.add(knockback);
+    if (this.isBoss && !this.bossPhase2 && this.health > 0 && this.health <= this.maxHealth * 0.5) {
+      this.bossPhase2 = true;
+      this.painFlash = 0.45;
+    }
     if (this.health <= 0) {
       this.lastOverkill = Math.max(0, -this.health);
       this.health = 0;
       this.alive = false;
       this.deaths++;
+      this.burstRemaining = 0;
+      this.telegraphTimer = 0;
+      if (this.laserLine) this.laserLine.visible = false;
+      if (this.bossLight) this.bossLight.visible = false;
       this.respawnTimer = this.isBotPlayer ? 3.0 : 99999;
       this.mesh.visible = false;
       return true;
@@ -341,6 +386,8 @@ export class BotEntity {
   updateSprite(cameraPos: THREE.Vector3, dt: number): void {
     if (!this.alive) {
       this.attackFlashSprite.visible = false;
+      if (this.laserLine) this.laserLine.visible = false;
+      if (this.bossLight) this.bossLight.visible = false;
       if (this.deathCorpseTimer > 0 && this.model3D) {
         this.deathCorpseTimer -= dt;
         this.mixer?.update(dt);
@@ -349,6 +396,11 @@ export class BotEntity {
         }
       }
       return;
+    }
+
+    if (this.bossLight) {
+      this.bossLight.visible = true;
+      this.bossLight.position.set(this.pos.x, this.pos.y + this.height * 0.7, this.pos.z);
     }
 
     this.animTimer += dt;
@@ -360,17 +412,18 @@ export class BotEntity {
       this.model3D.visible = true;
       this.model3D.position.set(this.pos.x, this.pos.y, this.pos.z);
       this.model3D.rotation.y = this.yaw;
-      const hitPulse = this.painFlash > 0 ? 1.0 + Math.sin(this.painFlash * 42) * 0.045 : 1.0;
-      this.model3D.scale.set(hitPulse, 1.0 / hitPulse, hitPulse);
+      const p = this.painFlash > 0 ? 1.0 + Math.sin(this.painFlash * 42) * 0.045 : 1.0;
+      const s = this.visualScale;
+      this.model3D.scale.set(s * p, s / p, s * p);
 
       if (this.attackFlash > 0.14) {
         const fwdX = Math.sin(this.yaw);
         const fwdZ = Math.cos(this.yaw);
-        const muzzleY = this.pos.y + (this.archetype === 'bastion' ? 1.45 : this.archetype === 'shredder' ? 0.95 : 1.25);
+        const muzzleY = this.pos.y + (this.archetype === 'bastion' ? 1.45 : this.archetype === 'shredder' ? 0.95 : 1.25) * s;
         this.attackFlashSprite.visible = true;
-        this.attackFlashSprite.position.set(this.pos.x + fwdX * 0.72, muzzleY, this.pos.z + fwdZ * 0.72);
-        const s = (this.archetype === 'bastion' ? 1.15 : 0.78) * Math.min(1, (this.attackFlash - 0.14) * 5.5);
-        this.attackFlashSprite.scale.set(s, s, 1);
+        this.attackFlashSprite.position.set(this.pos.x + fwdX * 0.72 * s, muzzleY, this.pos.z + fwdZ * 0.72 * s);
+        const fs = (this.archetype === 'bastion' ? 1.15 : 0.78) * s * Math.min(1, (this.attackFlash - 0.14) * 5.5);
+        this.attackFlashSprite.scale.set(fs, fs, 1);
         this.attackFlashMat.opacity = Math.min(0.95, (this.attackFlash - 0.14) * 4.5);
       } else {
         this.attackFlashSprite.visible = false;
@@ -443,7 +496,9 @@ export class BotEntity {
     waypoints: Waypoint[],
     targets: { pos: THREE.Vector3; team: Team; alive: boolean; id: string }[],
     objectivePos: THREE.Vector3 | null,
-    onShoot: (origin: THREE.Vector3, dir: THREE.Vector3, bot: BotEntity) => void
+    onShoot: (origin: THREE.Vector3, dir: THREE.Vector3, bot: BotEntity, kind: BotAttackKind) => void,
+    gravity = 26,
+    skillMult = 1.0
   ): void {
     if (!this.alive) {
       if (this.isBotPlayer) {
@@ -453,6 +508,7 @@ export class BotEntity {
     }
 
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
+    if (this.leapCooldown > 0) this.leapCooldown -= dt;
     if (this.jumpPadCooldown > 0) this.jumpPadCooldown -= dt;
     if (this.jumpPadAirLockTimer > 0) this.jumpPadAirLockTimer -= dt;
     this.strafeTimer -= dt;
@@ -525,29 +581,95 @@ export class BotEntity {
     if (bestTarget) {
       const toTarget = bestTarget.pos.clone().sub(this.pos);
       this.yaw = Math.atan2(toTarget.x, toTarget.z);
-      if (this.fireCooldown <= 0) {
-        this.attackFlash = 0.34;
-        this.playAnimation('attack', true);
-        const aimDir = bestTarget.pos
-          .clone()
-          .add(new THREE.Vector3(0, 0.9, 0))
-          .sub(eye)
-          .normalize();
-        // Slight inaccuracy for fair dodging
-        aimDir.x += (Math.random() - 0.5) * 0.06;
-        aimDir.y += (Math.random() - 0.5) * 0.05;
-        aimDir.z += (Math.random() - 0.5) * 0.06;
-        aimDir.normalize();
-        onShoot(eye, aimDir, this);
-        this.fireCooldown =
-          this.archetype === 'bastion'
-            ? 0.9
-            : this.archetype === 'shredder'
-            ? 0.7
-            : this.isBotPlayer
-            ? 0.85
-            : 1.2;
+      const targetCenter = bestTarget.pos.clone().add(new THREE.Vector3(0, 0.9, 0));
+
+      // Shredder Fiend leap rush in close-mid range
+      if (
+        this.archetype === 'shredder' &&
+        this.grounded &&
+        this.leapCooldown <= 0 &&
+        bestTarget.dist > 3.5 &&
+        bestTarget.dist < 14
+      ) {
+        const horiz = new THREE.Vector3(toTarget.x, 0, toTarget.z).normalize();
+        this.vel.x = horiz.x * 16;
+        this.vel.z = horiz.z * 16;
+        this.vel.y = 8.4;
+        this.grounded = false;
+        this.leapCooldown = this.isBoss ? 1.8 : 2.6;
       }
+
+      // Wraith telegraphed violet targeting laser
+      if (this.archetype === 'wraith' && this.telegraphTimer > 0) {
+        this.telegraphTimer -= dt;
+        this.telegraphTargetPos.lerp(targetCenter, Math.min(1, dt * 6));
+        if (!this.laserLine) {
+          const lineGeo = new THREE.BufferGeometry().setFromPoints([eye, this.telegraphTargetPos]);
+          const lineMat = new THREE.LineBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.85 });
+          this.laserLine = new THREE.Line(lineGeo, lineMat);
+          this.sceneRef.add(this.laserLine);
+        } else {
+          this.laserLine.geometry.setFromPoints([eye, this.telegraphTargetPos]);
+          this.laserLine.visible = true;
+        }
+        if (this.telegraphTimer <= 0) {
+          this.laserLine.visible = false;
+          this.attackFlash = 0.38;
+          this.playAnimation('attack', true);
+          const aimDir = this.telegraphTargetPos.clone().sub(eye).normalize();
+          onShoot(eye, aimDir, this, 'wraith_rail');
+          this.fireCooldown = (this.bossPhase2 ? 1.05 : 1.55) / skillMult;
+        }
+      } else if (this.burstRemaining > 0) {
+        this.burstTimer -= dt;
+        if (this.burstTimer <= 0) {
+          this.burstRemaining--;
+          this.burstTimer = 0.11;
+          this.attackFlash = 0.25;
+          const aimDir = targetCenter.clone().sub(eye).normalize();
+          aimDir.x += (Math.random() - 0.5) * 0.05;
+          aimDir.y += (Math.random() - 0.5) * 0.04;
+          aimDir.z += (Math.random() - 0.5) * 0.05;
+          aimDir.normalize();
+          onShoot(eye, aimDir, this, 'trooper_burst');
+        }
+      } else if (this.fireCooldown <= 0) {
+        if (this.archetype === 'wraith') {
+          this.telegraphTargetPos.copy(targetCenter);
+          this.telegraphTimer = this.isBoss ? 0.42 : 0.55;
+        } else {
+          this.attackFlash = 0.34;
+          this.playAnimation('attack', true);
+          const aimDir = targetCenter.clone().sub(eye).normalize();
+          aimDir.x += (Math.random() - 0.5) * 0.06;
+          aimDir.y += (Math.random() - 0.5) * 0.05;
+          aimDir.z += (Math.random() - 0.5) * 0.06;
+          aimDir.normalize();
+
+          const phaseSpeed = this.isBoss && this.bossPhase2 ? 0.72 : 1.0;
+          if (this.archetype === 'trooper') {
+            onShoot(eye, aimDir, this, 'trooper_burst');
+            this.burstRemaining = 2;
+            this.burstTimer = 0.11;
+            this.fireCooldown = (1.18 * phaseSpeed) / skillMult;
+          } else if (this.archetype === 'shredder') {
+            onShoot(eye, aimDir, this, 'shredder_slash');
+            this.fireCooldown = (0.68 * phaseSpeed) / skillMult;
+          } else if (this.archetype === 'bastion') {
+            this.bastionShotCount++;
+            const mortarMod = this.isBoss && this.bossPhase2 ? 2 : 3;
+            const kind: BotAttackKind = this.bastionShotCount % mortarMod === 0 ? 'bastion_mortar' : 'bastion_flak';
+            onShoot(eye, aimDir, this, kind);
+            this.fireCooldown = (0.94 * phaseSpeed) / skillMult;
+          } else {
+            onShoot(eye, aimDir, this, 'gladiator_shotgun');
+            this.fireCooldown = ((this.isBotPlayer ? 0.85 : 1.1) * phaseSpeed) / skillMult;
+          }
+        }
+      }
+    } else if (this.laserLine) {
+      this.laserLine.visible = false;
+      this.telegraphTimer = 0;
     }
 
     if (wishDir.lengthSq() > 0) wishDir.normalize();
@@ -561,7 +683,7 @@ export class BotEntity {
       this.vel.z += wishDir.z * 14 * dt;
     }
 
-    this.vel.y -= 26 * dt;
+    this.vel.y -= gravity * dt;
     const res = moveAndSlide(this.pos, this.vel, this.radius, this.height, dt, blocks);
     this.grounded = res.grounded;
 
@@ -616,6 +738,16 @@ export class BotEntity {
     scene.remove(this.mesh);
     scene.remove(this.attackFlashSprite);
     this.attackFlashMat.dispose();
+    if (this.laserLine) {
+      scene.remove(this.laserLine);
+      this.laserLine.geometry.dispose();
+      (this.laserLine.material as THREE.Material).dispose();
+      this.laserLine = null;
+    }
+    if (this.bossLight) {
+      scene.remove(this.bossLight);
+      this.bossLight = null;
+    }
     if (this.mixer && this.model3D) {
       this.mixer.stopAllAction();
       this.mixer.uncacheRoot(this.model3D);
