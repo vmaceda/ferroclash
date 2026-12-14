@@ -5,6 +5,7 @@
 }
 
 html, body, #app {
+  color-scheme: dark;
   margin: 0;
   padding: 0;
   width: 100%;
@@ -192,6 +193,24 @@ canvas {
 .btn-primary:hover {
   background: linear-gradient(180deg, #fdba74 0%, #f97316 100%);
   box-shadow: 0 0 28px rgba(255, 107, 26, 0.65);
+}
+
+select.btn {
+  color-scheme: dark;
+  background-color: #131a27;
+  background-image: linear-gradient(180deg, #1f293b 0%, #131a27 100%);
+  color: #f8fafc;
+}
+
+select.btn option,
+select.btn optgroup {
+  background-color: #0f172a;
+  color: #f8fafc;
+}
+
+select.btn option:checked {
+  background-color: #ea580c;
+  color: #090b10;
 }
 
 .row {

@@ -286,6 +286,7 @@ export class GameWorld {
     this.stage = stage;
     this.redScore = 0;
     this.blueScore = 0;
+    this.fragLimit = 25;
     this.matchOver = false;
     this.winnerText = '';
     this.stageCleared = false;
@@ -294,9 +295,14 @@ export class GameWorld {
     this.bossPhase2MinionsSpawned = false;
     this.firstBloodDone = false;
     this.killFeed = [];
-    if (stage === 1) {
+    if (stage === 1 || mode !== 'gauntlet') {
       this.player.kills = 0;
       this.player.deaths = 0;
+      this.player.killStreak = 0;
+      this.player.multiKillCount = 0;
+      this.player.lastKillTime = 0;
+    }
+    if (stage === 1) {
       this.player.augments = {
         damageMult: 1.0,
         fireRateMult: 1.0,
