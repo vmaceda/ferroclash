@@ -176,7 +176,7 @@ export function createLavaMaterial(): THREE.MeshBasicMaterial {
 }
 
 export function createProceduralMaterials(): TextureSet {
-  const v = '?v=20261214_1';
+  const v = '?v=20261216_1';
   const base = './textures/arena';
 
   // Jump Pad Chevron (canvas self-lit pad)

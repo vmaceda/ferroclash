@@ -462,6 +462,43 @@ export class GameWorld {
         console.warn('Failed to load arena_kit.glb, using primitive props fallback:', err);
       }
     );
+
+    loader.load(
+      './models/ctf_structures.glb?v=20261216_1',
+      (gltf) => {
+        const ctfNames = [
+          'ctf_corridor_arch',
+          'ctf_angled_bulkhead',
+          'ctf_tunnel_rib',
+          'ctf_catwalk_railing',
+          'ctf_flag_altar',
+        ];
+        for (const n of ctfNames) {
+          const node = gltf.scene.getObjectByName(n);
+          if (node) {
+            node.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                const m = Array.isArray(child.material) ? child.material[0] : child.material;
+                const mName = (m?.name || '').toLowerCase();
+                if (mName.includes('concrete')) child.material = this.materials.floor;
+                else if (mName.includes('hazard')) child.material = this.materials.hazard;
+                else if (mName.includes('brass')) child.material = this.materials.trim;
+                else if (mName.includes('emissive')) child.material = this.materials.conduit;
+                else if (mName.includes('gunmetal')) child.material = this.materials.steel;
+              }
+            });
+            this.arenaKitTemplates.set(n, node);
+          }
+        }
+        if (this.level) {
+          this.populateArenaKitProps();
+        }
+      },
+      undefined,
+      (err) => {
+        console.warn('Failed to load ctf_structures.glb:', err);
+      }
+    );
   }
 
   private cloneKitPiece(name: string): THREE.Object3D | null {
@@ -598,7 +635,7 @@ export class GameWorld {
 
     // 5. Modular Arena Props (Arches, Tower Crowns, Catwalk Gantries, Pipes, Powerup Pods, Wall Sconces)
     for (const prop of this.level.props) {
-      const kitObj = this.cloneKitPiece(`arena_${prop.kind}`);
+      const kitObj = this.cloneKitPiece(prop.kind.startsWith('ctf_') ? prop.kind : `arena_${prop.kind}`);
       if (kitObj) {
         kitObj.position.copy(prop.position);
         kitObj.rotation.y = prop.rotationY;
@@ -1683,7 +1720,8 @@ export class GameWorld {
             this.handleBotShoot(origin, dir, shooter, kind, targets);
           },
           gravity,
-          botSkillMult
+          botSkillMult,
+          this.level.hazardPits
         );
 
         // Bot Void-Kill & Out-of-Bounds Check (fixes permanent softlocks!)

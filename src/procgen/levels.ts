@@ -501,10 +501,8 @@ function buildCTFLevel(
   const b = new LevelBuilder();
   const halfLen = 84;
   const ctfPool = [
-    'bridge_viaducts',
-    'sky_spire_crossing',
-    'split_reactor',
-    'twin_lifts_citadel',
+    's_curve_bunker_maze',
+    'reactor_chicane_labyrinth',
     'subterranean_maze',
     'labyrinth_citadel',
   ] as const;
@@ -512,128 +510,84 @@ function buildCTFLevel(
   const archetype = rng.pick(ctfChoices.length > 0 ? ctfChoices : ctfPool);
 
   // Mid-field construction (point-mirrored around (0, 0) for 100% Red/Blue fairness)
-  if (archetype === 'bridge_viaducts') {
-    addBox(b.blocks, 0, -1, 0, 20, 1, 88, 'floor');
-    for (const sx of [-9.2, 9.2]) {
-      addBox(b.blocks, sx, 0, -20, 1.2, 1.3, 28, 'hazard');
-      addBox(b.blocks, sx, 0, 20, 1.2, 1.3, 28, 'hazard');
-    }
-    // Symmetric cover bunkers on central bridge
-    const coverOff = rng.range(4.2, 6.2);
-    const coverZ = rng.range(14, 22);
-    addBox(b.blocks, -coverOff, 0, -coverZ, 3.2, 1.5, 1.4, 'trim');
-    b.addProp('bunker_barricade', -coverOff, 0, -coverZ, 0);
-    addBox(b.blocks, coverOff, 0, coverZ, 3.2, 1.5, 1.4, 'trim');
-    b.addProp('bunker_barricade', coverOff, 0, coverZ, Math.PI);
-
-    addBox(b.blocks, 0, 0, 0, 6, 1.1, 6, 'conduit');
-    b.addPickup(0, 1.1, 0, 'overcharge');
-    b.addWp(0, 1.0, 0);
-    b.addWp(0, 0.5, -24);
-    b.addWp(0, 0.5, 24);
-
-    for (const side of [-1, 1]) {
-      const fx = side * 30;
-      addBox(b.blocks, fx, -4, 0, 11, 1, 108, 'grate');
-      addBox(b.blocks, fx + side * 6.0, -3, 0, 1.5, 14, 108, 'steel');
-      addBox(b.blocks, side * 17, -0.8, 0, 15, 0.8, 5, 'grate');
-      b.addProp('bridge_truss', side * 17, 0, 0, Math.PI / 2, 0.9, 0.9, 1.5);
-      b.addWp(fx, -2.5, 0);
-      b.addWp(fx, -2.5, -30);
-      b.addWp(fx, -2.5, 30);
-      b.addPickup(fx, -3, 0, side === -1 ? 'armor' : 'velocity');
+  // All CTF archetypes enforce winding S-curve / L-bend corridor shooting with zero base-to-base straight sightlines.
+  if (archetype === 's_curve_bunker_maze') {
+    // Solid armored corridor floor across the mid-field + side perimeter walls
+    addBox(b.blocks, 0, -1, 0, 56, 1, 88, 'floor');
+    for (const side of [-1, 1] as const) {
+      addBox(b.blocks, side * 29, 0, 0, 2, 10, 88, 'steel');
+      // Recessed magma trench under grated catwalk bypasses (bordered by hazard curbs)
+      b.addLavaPit(`lava_scurve_${side}`, side * 20.5, side * 26.5, -36, 36, -3.5);
+      addBox(b.blocks, side * 23.5, -0.6, 0, 5.2, 0.6, 84, 'grate');
+      addBox(b.blocks, side * 20.2, 0, 0, 0.8, 1.1, 76, 'hazard');
+      b.addWp(side * 23.5, 0.5, -28);
+      b.addWp(side * 23.5, 0.5, 0);
+      b.addWp(side * 23.5, 0.5, 28);
+      b.addPickup(side * 23.5, 0.6, 0, side === -1 ? 'armor' : 'velocity');
     }
 
-    b.addLavaPit('lava_ctf_l', -24.5, -10.0, -42, 42, -4.5);
-    b.addLavaPit('lava_ctf_r', 10.0, 24.5, -42, 42, -4.5);
-    b.addProp('brutalist_arch', 0, 0, -36, 0, 1.65, 1.2, 1.1);
-    b.addProp('brutalist_arch', 0, 0, 36, 0, 1.65, 1.2, 1.1);
-  } else if (archetype === 'sky_spire_crossing') {
-    // Lower armored bridge + Upper Sky-Spire Deck (Y=6.2) over twin lava canyons
-    addBox(b.blocks, 0, -1, 0, 14, 1, 88, 'floor');
-    addBox(b.blocks, 0, 0, 0, 12, 5.6, 16, 'trim');
-    addBox(b.blocks, 0, 5.6, 0, 14, 0.6, 18, 'grate');
-    b.addProp('tower_crown', 0, 4.4, 0, 0, 1.15, 0.75, 1.45);
-    b.addPickup(0, 6.2, 0, 'overcharge');
-    const midTopWp = b.addWp(0, 6.7, 0);
-    b.addWp(0, 0.5, -24);
-    b.addWp(0, 0.5, 24);
+    // S-curve staggered corridor bulkheads (4.4m tall) blocking all straight-line sightlines
+    addBox(b.blocks, -6, 0, -28, 24, 4.4, 2.4, 'steel');
+    addBox(b.blocks, 6, 0, -14, 24, 4.4, 2.4, 'conduit');
+    addBox(b.blocks, -6, 0, 0, 24, 4.4, 2.4, 'steel');
+    addBox(b.blocks, 6, 0, 14, 24, 4.4, 2.4, 'conduit');
+    addBox(b.blocks, -6, 0, 28, 24, 4.4, 2.4, 'steel');
 
-    // Side viaducts + central cross-truss
-    for (const side of [-1, 1]) {
-      const fx = side * 29;
-      addBox(b.blocks, fx, -4, 0, 11, 1, 108, 'grate');
-      addBox(b.blocks, fx + side * 6.0, -3, 0, 1.5, 14, 108, 'steel');
-      addBox(b.blocks, side * 16.5, -0.8, 0, 15, 0.8, 5.5, 'grate');
-      b.addProp('bridge_truss', side * 16.5, 0, 0, Math.PI / 2, 1.0, 1.0, 1.5);
-      b.addWp(fx, -2.5, 0);
-      b.addWp(fx, -2.5, -30);
-      b.addWp(fx, -2.5, 30);
-      b.addPickup(fx, -3, 0, side === -1 ? 'armor' : 'velocity');
+    // Angled corridor divider ribs & arches for CQB corner-peeking
+    for (const dir of [-1, 1] as const) {
+      addBox(b.blocks, dir * 13, 0, dir * 21, 2.4, 4.4, 12, 'trim');
+      addBox(b.blocks, -dir * 13, 0, dir * 7, 2.4, 4.4, 12, 'trim');
+      b.addProp('ctf_corridor_arch', dir * 11, 0, dir * 36, 0, 1.1, 1.0, 1.0);
+      b.addProp('ctf_angled_bulkhead', -dir * 18, 0, dir * 28, 0, 1.0, 1.0, 1.0);
+      b.addWp(dir * 12, 0.5, dir * 36);
+      b.addWp(dir * 12, 0.5, dir * 21);
+      b.addWp(-dir * 12, 0.5, dir * 7);
+      b.addWp(0, 0.5, dir * 21);
+      b.addWp(0, 0.5, dir * 7);
+    }
+    b.addPickup(0, 0.6, 0, 'overcharge');
+    b.addWp(12, 0.5, 0);
+  } else if (archetype === 'reactor_chicane_labyrinth') {
+    // Central Reactor Vault surrounded by winding L-bend corridors + upper grated catwalk ring
+    addBox(b.blocks, 0, -1, 0, 56, 1, 88, 'floor');
+    for (const side of [-1, 1] as const) {
+      addBox(b.blocks, side * 29, 0, 0, 2, 10, 88, 'steel');
+    }
 
-      // Jump pads launching from mid-field up onto the Sky-Spire Overcharge deck!
-      const jpO = new THREE.Vector3(0, 0.1, side * 20);
-      const jpT = new THREE.Vector3(0, 6.5, side * 4);
-      b.addJumpPad(`jp_ctf_sky_${side}`, jpO, jpT, 3.2, 2.2);
+    // Central Reactor Core Monolith (blocks all center sightlines)
+    addBox(b.blocks, 0, 0, 0, 14, 5.0, 18, 'conduit');
+    addBox(b.blocks, 0, 5.0, 0, 16, 0.6, 20, 'grate');
+    b.addProp('energy_pylon', 0, 5.6, -5);
+    b.addProp('energy_pylon', 0, 5.6, 5);
+    b.addPickup(0, 5.6, 0, 'overcharge');
+    const reactTopWp = b.addWp(0, 6.1, 0);
+
+    // Winding L-bend corridor bulkheads around the Reactor Vault
+    for (const dir of [-1, 1] as const) {
+      // Entry chicane forcing left/right split immediately outside keep
+      addBox(b.blocks, 0, 0, dir * 32, 18, 4.2, 2.4, 'steel');
+      addBox(b.blocks, dir * 15, 0, dir * 18, 12, 4.2, 2.4, 'trim');
+      addBox(b.blocks, -dir * 15, 0, dir * 8, 12, 4.2, 2.4, 'steel');
+      b.addProp('ctf_corridor_arch', -dir * 14, 0, dir * 32, 0, 1.1, 1.0, 1.0);
+      b.addProp('ctf_angled_bulkhead', dir * 21, 0, dir * 18, 0, 1.0, 1.0, 1.0);
+
+      // Jump pads launching up to Reactor Roof Deck
+      const jpO = new THREE.Vector3(-dir * 15, 0.1, dir * 24);
+      const jpT = new THREE.Vector3(0, 6.0, dir * 5);
+      b.addJumpPad(`jp_ctf_react_${dir}`, jpO, jpT, 3.0, 2.0);
       const jw = b.addWp(jpO.x, 0.5, jpO.z, true);
-      b.waypoints[jw].neighbors.push(midTopWp);
-      b.waypoints[jw].jumpPadTarget = midTopWp;
-    }
+      b.waypoints[jw].neighbors.push(reactTopWp);
+      b.waypoints[jw].jumpPadTarget = reactTopWp;
 
-    b.addLavaPit('lava_sky_l', -23.5, -7.2, -42, 42, -4.5);
-    b.addLavaPit('lava_sky_r', 7.2, 23.5, -42, 42, -4.5);
-  } else if (archetype === 'split_reactor') {
-    // split_reactor: Twin parallel 13m-wide mid-lanes divided by central energy_pylon reactor monolith
-    for (const side of [-1, 1]) {
-      addBox(b.blocks, side * 15, -1, 0, 13, 1, 88, 'floor');
-      addBox(b.blocks, side * 30, -4, 0, 10, 1, 108, 'grate');
-      addBox(b.blocks, side * 35.5, -3, 0, 1.5, 14, 108, 'steel');
-      addBox(b.blocks, side * 22.5, -0.8, 0, 7, 0.8, 6, 'grate');
-      b.addWp(side * 15, 0.5, 0);
-      b.addWp(side * 15, 0.5, -26);
-      b.addWp(side * 15, 0.5, 26);
-      b.addWp(side * 30, -2.5, 0);
-      b.addWp(side * 30, -2.5, -30);
-      b.addWp(side * 30, -2.5, 30);
-      b.addPickup(side * 30, -3, 0, side === -1 ? 'armor' : 'velocity');
+      b.addWp(-dir * 15, 0.5, dir * 36);
+      b.addWp(dir * 15, 0.5, dir * 36);
+      b.addWp(-dir * 15, 0.5, dir * 24);
+      b.addWp(dir * 15, 0.5, dir * 8);
+      b.addWp(-dir * 15, 0.5, -dir * 4);
+      b.addPickup(dir * 22, 0.6, dir * 16, dir === -1 ? 'armor' : 'velocity');
     }
-    // Central Reactor Monolith (Y=0..5.6) + cross-bridge deck
-    addBox(b.blocks, 0, 0, 0, 10, 5.2, 24, 'conduit');
-    addBox(b.blocks, 0, 5.2, 0, 14, 0.6, 26, 'grate');
-    b.addProp('energy_pylon', 0, 5.8, -8);
-    b.addProp('energy_pylon', 0, 5.8, 8);
-    b.addPickup(0, 5.8, 0, 'overcharge');
-    const reactWp = b.addWp(0, 6.2, 0);
-    for (const dir of [-1, 1]) {
-      const jpO = new THREE.Vector3(-dir * 15, 0.1, dir * 16);
-      const jpT = new THREE.Vector3(0, 6.1, dir * 4);
-      b.addJumpPad(`jp_ctf_react_${dir}`, jpO, jpT, 3.2, 2.2);
-      const jw = b.addWp(jpO.x, 0.5, jpO.z, true);
-      b.waypoints[jw].neighbors.push(reactWp);
-      b.waypoints[jw].jumpPadTarget = reactWp;
-    }
-    b.addLavaPit('lava_react_n', -8.0, 8.0, -42, -13, -4.5);
-    b.addLavaPit('lava_react_s', -8.0, 8.0, 13, 42, -4.5);
-  } else if (archetype === 'twin_lifts_citadel') {
-    for (const side of [-1, 1]) {
-      addBox(b.blocks, side * 16, -1, 0, 12, 1, 88, 'floor');
-      addBox(b.blocks, side * 30, -4, 0, 10, 1, 108, 'grate');
-      addBox(b.blocks, side * 35.5, -3, 0, 1.5, 14, 108, 'steel');
-      addBox(b.blocks, side * 23, -0.8, 0, 7, 0.8, 6, 'grate');
-      b.addWp(side * 16, 0.5, 0);
-      b.addWp(side * 16, 0.5, -26);
-      b.addWp(side * 16, 0.5, 26);
-      b.addWp(side * 30, -2.5, 0);
-      b.addWp(side * 30, -2.5, -30);
-      b.addWp(side * 30, -2.5, 30);
-      b.addPickup(side * 30, -3, 0, side === -1 ? 'armor' : 'velocity');
-      b.addMovingLift(`lift_ctf_${side}`, side * 19.8, side * 8, 5.5, 5.5, 0.75, 6.0, 1.05, side > 0 ? 0 : Math.PI);
-    }
-    addBox(b.blocks, 0, 5.4, 0, 34, 0.6, 12, 'grate');
-    b.addProp('bridge_truss', 0, 6.0, 0, Math.PI / 2, 1.1, 1.0, 2.8);
-    b.addPickup(0, 6.0, 0, 'overcharge');
-    b.addWp(0, 6.5, 0);
-    b.addLavaPit('lava_tlc_mid', -9.2, 9.2, -42, 42, -4.5);
+    b.addWp(-15, 0.5, 0);
+    b.addWp(15, 0.5, 0);
   } else if (archetype === 'subterranean_maze') {
     // Subterranean infiltration tunnel (z in [-35.6, 35.6], Y = -4.2) + flush stairs to keeps (z = +-44, Y = 0)
     addBox(b.blocks, 0, -5.2, 0, 36, 1.0, 71.2, 'floor');
@@ -655,6 +609,9 @@ function buildCTFLevel(
     }
     addBox(b.blocks, -9, -4.2, 0, 2.4, 3.2, 12, 'steel');
     addBox(b.blocks, 9, -4.2, 0, 2.4, 3.2, 12, 'steel');
+    b.addProp('ctf_tunnel_rib', 0, -4.2, -26, 0, 1.0, 1.0, 1.0);
+    b.addProp('ctf_tunnel_rib', 0, -4.2, 0, 0, 1.0, 1.0, 1.0);
+    b.addProp('ctf_tunnel_rib', 0, -4.2, 26, 0, 1.0, 1.0, 1.0);
     b.addPickup(0, -3.6, 0, 'velocity');
     b.addWp(0, -3.7, 0);
 
@@ -818,12 +775,12 @@ function buildCTFLevel(
       b.waypoints[jpWp].jumpPadTarget = topWp;
     }
 
-    // Optional symmetric base-to-flank teleporter on sky_spire / split_reactor
-    if (archetype !== 'bridge_viaducts') {
+    // Symmetric base-to-flank teleporter landing on solid flank corridor (x = +-23, y = 0.4)
+    if (archetype === 'subterranean_maze' || archetype === 'labyrinth_citadel') {
       b.addTeleporter(
         `tp_ctf_${team}`,
         new THREE.Vector3(dir * -24, 0.2, bz - dir * 14),
-        new THREE.Vector3(dir * -29, -2.2, dir * -24),
+        new THREE.Vector3(dir * -23, 0.4, dir * -24),
         dir === -1 ? 0xff5a1f : 0x00e5ff
       );
     }
@@ -841,6 +798,9 @@ function buildCTFLevel(
     b.addSpawn(10, 1.2, bz + dir * 3, dir === -1 ? Math.PI : 0, team);
     b.addSpawn(0, 1.2, bz - dir * 7, dir === -1 ? Math.PI : 0, team);
   }
+
+  b.addProp('ctf_flag_altar', 0, 0, -64, 0, 1.0, 1.0, 1.0);
+  b.addProp('ctf_flag_altar', 0, 0, 64, Math.PI, 1.0, 1.0, 1.0);
 
   buildWaypointGraph(b.waypoints, b.teleporters, 28);
 
@@ -1844,6 +1804,9 @@ function buildGauntletLevel(
 
   const extractionPos = new THREE.Vector3(lastCenterX, curY + 1.2, lastCenterZ - lastHubD * 0.34);
   b.addWp(extractionPos.x, extractionPos.y, extractionPos.z);
+  b.addProp('ctf_flag_altar', 0, 0, -64, 0, 1.0, 1.0, 1.0);
+  b.addProp('ctf_flag_altar', 0, 0, 64, Math.PI, 1.0, 1.0, 1.0);
+
   buildWaypointGraph(b.waypoints, b.teleporters, 28);
 
   return {

@@ -82,7 +82,12 @@ export type ArenaPropKind =
   | 'powerup_pod'
   | 'energy_pylon'
   | 'bridge_truss'
-  | 'bunker_barricade';
+  | 'bunker_barricade'
+  | 'ctf_corridor_arch'
+  | 'ctf_angled_bulkhead'
+  | 'ctf_tunnel_rib'
+  | 'ctf_catwalk_railing'
+  | 'ctf_flag_altar';
 
 export interface ArenaProp {
   kind: ArenaPropKind;

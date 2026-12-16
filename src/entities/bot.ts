@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { createPomMaterial } from '../engine/pomMaterial';
 import { moveAndSlide, raycastBlocks } from '../engine/physics';
-import { AABB, JumpPad, Team, Waypoint } from '../engine/types';
+import { AABB, HazardPit, JumpPad, Team, Waypoint } from '../engine/types';
 import { ArchetypeId, getArchetypeTexture } from '../procgen/sprites';
 
 export type BotAnimState = 'idle' | 'run' | 'attack' | 'hit' | 'death';
@@ -198,6 +198,9 @@ export class BotEntity {
   private currentWaypoint = -1;
   private jumpPadCooldown = 0;
   private jumpPadAirLockTimer = 0;
+  private pathCacheGoalIdx = -1;
+  private pathCacheNextIdx = -1;
+  private pathCacheTimer = 0;
 
   constructor(
     id: string,
@@ -520,7 +523,8 @@ export class BotEntity {
     objectivePos: THREE.Vector3 | null,
     onShoot: (origin: THREE.Vector3, dir: THREE.Vector3, bot: BotEntity, kind: BotAttackKind) => void,
     gravity = 26,
-    skillMult = 1.0
+    skillMult = 1.0,
+    hazardPits: HazardPit[] = []
   ): void {
     if (!this.alive) {
       if (this.isBotPlayer) {
@@ -533,6 +537,7 @@ export class BotEntity {
     if (this.leapCooldown > 0) this.leapCooldown -= dt;
     if (this.jumpPadCooldown > 0) this.jumpPadCooldown -= dt;
     if (this.jumpPadAirLockTimer > 0) this.jumpPadAirLockTimer -= dt;
+    if (this.pathCacheTimer > 0) this.pathCacheTimer -= dt;
 
     // Stuck watchdog: if bot hasn't moved >= 1.2m in 6.0s, flag for recovery & hop
     if (this.pos.distanceToSquared(this.lastCheckPos) >= 1.44) {
@@ -621,7 +626,7 @@ export class BotEntity {
       }
     } else if (objectivePos || waypoints.length > 0) {
       const dest = objectivePos
-        ? this.pickWaypointToward(waypoints, objectivePos)
+        ? this.pickWaypointToward(waypoints, objectivePos, blocks, hazardPits)
         : this.pickWaypoint(waypoints);
       if (dest) {
         const toDest = dest.clone().sub(this.pos);
@@ -631,7 +636,10 @@ export class BotEntity {
           wishDir.copy(toDest);
           if (bestTarget && bestTarget.dist < 16 && this.carryingFlag === 'none') {
             const right = new THREE.Vector3(toDest.z, 0, -toDest.x);
-            wishDir.addScaledVector(right, this.strafeDir * 0.42).normalize();
+            const strafed = wishDir.clone().addScaledVector(right, this.strafeDir * 0.42).normalize();
+            if (this.isPointSafe(this.pos.x + strafed.x * 2.2, this.pos.y, this.pos.z + strafed.z * 2.2, blocks, hazardPits)) {
+              wishDir.copy(strafed);
+            }
           }
           if (!bestTarget) this.yaw = Math.atan2(toDest.x, toDest.z);
         }
@@ -732,7 +740,26 @@ export class BotEntity {
       this.telegraphTimer = 0;
     }
 
-    if (wishDir.lengthSq() > 0) wishDir.normalize();
+    if (wishDir.lengthSq() > 0) {
+      wishDir.normalize();
+      if (
+        this.grounded &&
+        this.jumpPadAirLockTimer <= 0 &&
+        !this.isPointSafe(this.pos.x + wishDir.x * 2.1, this.pos.y, this.pos.z + wishDir.z * 2.1, blocks, hazardPits)
+      ) {
+        // Abort movement toward lava pit or void drop; steer toward nearest safe waypoint instead
+        this.strafeDir *= -1;
+        const safeWp = this.findNearestSafeWaypoint(waypoints, blocks, hazardPits);
+        if (safeWp) {
+          wishDir.copy(safeWp).sub(this.pos);
+          wishDir.y = 0;
+          if (wishDir.lengthSq() > 0.01) wishDir.normalize();
+          else wishDir.set(0, 0, 0);
+        } else {
+          wishDir.set(0, 0, 0);
+        }
+      }
+    }
 
     if (this.grounded) {
       this.jumpPadAirLockTimer = 0;
@@ -747,10 +774,17 @@ export class BotEntity {
     const res = moveAndSlide(this.pos, this.vel, this.radius, this.height, dt, blocks);
     this.grounded = res.grounded;
 
-    // Jump over obstacles if hitting a wall
-    if (res.wallNormal && this.grounded) {
-      this.vel.y = 10.2;
-      this.grounded = false;
+    // Smart step-up jump: only hop low curbs if landing ahead is safe (never jump blindly into lava or full walls)
+    if (res.wallNormal && this.grounded && wishDir.lengthSq() > 0.01) {
+      const stepCheckOrigin = new THREE.Vector3(this.pos.x, this.pos.y + 1.45, this.pos.z);
+      const upperHit = raycastBlocks(stepCheckOrigin, wishDir, 1.5, blocks);
+      if (
+        !upperHit &&
+        this.isPointSafe(this.pos.x + wishDir.x * 1.8, this.pos.y + 1.0, this.pos.z + wishDir.z * 1.8, blocks, hazardPits)
+      ) {
+        this.vel.y = 9.5;
+        this.grounded = false;
+      }
     }
 
     if (this.jumpPadCooldown <= 0) {
@@ -767,36 +801,155 @@ export class BotEntity {
     }
   }
 
-  private pickWaypointToward(waypoints: Waypoint[], goal: THREE.Vector3): THREE.Vector3 {
-    if (waypoints.length === 0 || this.pos.distanceTo(goal) <= 13) return goal;
-    let nearIdx = 0;
-    let nearD = Infinity;
+  private isPointSafe(x: number, y: number, z: number, blocks: AABB[], hazardPits: HazardPit[]): boolean {
+    for (const pit of hazardPits) {
+      if (
+        x >= pit.minX - 0.85 &&
+        x <= pit.maxX + 0.85 &&
+        z >= pit.minZ - 0.85 &&
+        z <= pit.maxZ + 0.85 &&
+        y <= pit.lavaY + 2.2
+      ) {
+        return false;
+      }
+    }
+    for (const b of blocks) {
+      if (
+        x >= b.minX - 0.35 &&
+        x <= b.maxX + 0.35 &&
+        z >= b.minZ - 0.35 &&
+        z <= b.maxZ + 0.35 &&
+        b.maxY <= y + 0.8 &&
+        b.maxY >= y - 2.6
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private findNearestSafeWaypoint(waypoints: Waypoint[], blocks: AABB[], hazardPits: HazardPit[]): THREE.Vector3 | null {
+    let best: THREE.Vector3 | null = null;
+    let bestD = Infinity;
+    for (const wp of waypoints) {
+      if (!this.isPointSafe(wp.position.x, wp.position.y, wp.position.z, blocks, hazardPits)) continue;
+      const d = this.pos.distanceToSquared(wp.position);
+      if (d < bestD) {
+        bestD = d;
+        best = wp.position;
+      }
+    }
+    return best;
+  }
+
+  private pickWaypointToward(
+    waypoints: Waypoint[],
+    goal: THREE.Vector3,
+    blocks: AABB[],
+    hazardPits: HazardPit[]
+  ): THREE.Vector3 {
+    if (waypoints.length === 0) return goal;
+    const dGoalDirect = this.pos.distanceTo(goal);
+    if (dGoalDirect <= 9.5 && Math.abs(this.pos.y - goal.y) <= 1.8) {
+      const midX = (this.pos.x + goal.x) * 0.5;
+      const midZ = (this.pos.z + goal.z) * 0.5;
+      if (this.isPointSafe(midX, this.pos.y, midZ, blocks, hazardPits)) {
+        const chest = new THREE.Vector3(this.pos.x, this.pos.y + 1.0, this.pos.z);
+        const dir = goal.clone().sub(this.pos);
+        dir.y = 0;
+        if (dir.lengthSq() > 0.01) {
+          dir.normalize();
+          const hit = raycastBlocks(chest, dir, dGoalDirect, blocks);
+          if (!hit || hit.distance >= dGoalDirect - 0.8) {
+            return goal;
+          }
+        }
+      }
+    }
+
+    let startIdx = 0;
+    let startD = Infinity;
+    let goalIdx = 0;
+    let goalD = Infinity;
     for (let i = 0; i < waypoints.length; i++) {
-      const d = this.pos.distanceToSquared(waypoints[i].position);
-      if (d < nearD) {
-        nearD = d;
-        nearIdx = i;
+      const wpPos = waypoints[i].position;
+      const dStart = this.pos.distanceToSquared(wpPos);
+      if (dStart < startD && this.isPointSafe(wpPos.x, wpPos.y, wpPos.z, blocks, hazardPits)) {
+        startD = dStart;
+        startIdx = i;
+      }
+      const dEnd = goal.distanceToSquared(wpPos);
+      if (dEnd < goalD) {
+        goalD = dEnd;
+        goalIdx = i;
       }
     }
-    const wp = waypoints[nearIdx];
-    let bestPos = wp.position;
-    let bestGoalD = wp.position.distanceToSquared(goal);
-    for (const nIdx of wp.neighbors) {
-      const nWp = waypoints[nIdx];
-      if (!nWp) continue;
-      const dGoal = nWp.position.distanceToSquared(goal);
-      if (dGoal < bestGoalD) {
-        bestGoalD = dGoal;
-        bestPos = nWp.position;
+
+    if (startIdx === goalIdx) {
+      return waypoints[goalIdx].position;
+    }
+
+    if (this.pathCacheTimer > 0 && this.pathCacheGoalIdx === goalIdx && this.pathCacheNextIdx >= 0 && waypoints[this.pathCacheNextIdx]) {
+      if (this.pos.distanceTo(waypoints[startIdx].position) > 3.2 && startIdx !== this.pathCacheNextIdx) {
+        return waypoints[startIdx].position;
+      }
+      return waypoints[this.pathCacheNextIdx].position;
+    }
+
+    // Dijkstra shortest path over waypoint graph
+    const n = waypoints.length;
+    const dist = new Float32Array(n).fill(Infinity);
+    const prev = new Int16Array(n).fill(-1);
+    const visited = new Uint8Array(n);
+    dist[startIdx] = 0;
+
+    for (let iter = 0; iter < n; iter++) {
+      let u = -1;
+      let bestU = Infinity;
+      for (let i = 0; i < n; i++) {
+        if (!visited[i] && dist[i] < bestU) {
+          bestU = dist[i];
+          u = i;
+        }
+      }
+      if (u === -1 || u === goalIdx) break;
+      visited[u] = 1;
+
+      const uWp = waypoints[u];
+      for (const v of uWp.neighbors) {
+        if (visited[v] || !waypoints[v]) continue;
+        const w = uWp.position.distanceTo(waypoints[v].position);
+        if (dist[u] + w < dist[v]) {
+          dist[v] = dist[u] + w;
+          prev[v] = u;
+        }
+      }
+      if (uWp.jumpPadTarget !== undefined && waypoints[uWp.jumpPadTarget] && !visited[uWp.jumpPadTarget]) {
+        const v = uWp.jumpPadTarget;
+        const w = uWp.position.distanceTo(waypoints[v].position) * 0.9;
+        if (dist[u] + w < dist[v]) {
+          dist[v] = dist[u] + w;
+          prev[v] = u;
+        }
       }
     }
-    if (wp.jumpPadTarget !== undefined && waypoints[wp.jumpPadTarget]) {
-      const jpWp = waypoints[wp.jumpPadTarget];
-      if (jpWp.position.distanceToSquared(goal) < bestGoalD) {
-        bestPos = wp.position;
-      }
+
+    let nextIdx = goalIdx;
+    while (prev[nextIdx] !== -1 && prev[nextIdx] !== startIdx) {
+      nextIdx = prev[nextIdx];
     }
-    return bestPos;
+    if (prev[nextIdx] === -1) {
+      nextIdx = startIdx;
+    }
+
+    this.pathCacheGoalIdx = goalIdx;
+    this.pathCacheNextIdx = nextIdx;
+    this.pathCacheTimer = 0.25;
+
+    if (this.pos.distanceTo(waypoints[startIdx].position) > 3.5 && nextIdx !== startIdx) {
+      return waypoints[startIdx].position;
+    }
+    return waypoints[nextIdx].position;
   }
 
   private pickWaypoint(waypoints: Waypoint[]): THREE.Vector3 | null {
