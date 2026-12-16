@@ -210,6 +210,8 @@ export class GameWorld {
 
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
+  private pmrem: THREE.PMREMGenerator;
+  private envRT: THREE.WebGLRenderTarget | null = null;
   private hemiLight: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
   private theme: ArenaTheme = pickTheme('IRON-99', 1);
@@ -273,6 +275,8 @@ export class GameWorld {
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.52, 0.42, 0.82);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.pmrem.compileEquirectangularShader();
 
     this.applyQuality();
     window.addEventListener('resize', () => this.onResize());
@@ -669,8 +673,17 @@ export class GameWorld {
     this.hemiLight.groundColor.setHex(this.theme.ambientGround);
     this.sunLight.color.setHex(this.theme.sunColor);
 
-    // Procedural Gothic-Industrial Megastructure Skybox Dome
+    // Procedural Gothic-Industrial Megastructure Skybox Dome + PBR IBL Environment
     const skyTex = createSkyboxTexture(this.theme);
+    skyTex.mapping = THREE.EquirectangularReflectionMapping;
+    if (this.envRT) {
+      this.envRT.dispose();
+      this.envRT = null;
+    }
+    this.envRT = this.pmrem.fromEquirectangular(skyTex);
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 1.15;
+
     const skyDome = new THREE.Mesh(
       new THREE.SphereGeometry(280, 24, 16),
       new THREE.MeshBasicMaterial({

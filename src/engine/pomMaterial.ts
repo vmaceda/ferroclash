@@ -43,9 +43,20 @@ function loadMap(
   url: string,
   srgb: boolean,
   flipY: boolean,
-  repeat: [number, number]
+  repeat: [number, number],
+  onReady?: () => void
 ): THREE.Texture {
-  const tex = sharedLoader.load(url);
+  const tex = sharedLoader.load(
+    url,
+    (loaded) => {
+      loaded.needsUpdate = true;
+      onReady?.();
+    },
+    undefined,
+    () => {
+      console.warn('Failed to load PBR texture:', url);
+    }
+  );
   tex.flipY = flipY;
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = flipY ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
@@ -212,13 +223,17 @@ export function attachPomShader(
 
 export function createPomMaterial(opts: PomMaterialOptions): THREE.MeshStandardMaterial {
   const rep: [number, number] = opts.repeat ?? [1, 1];
-  const albedo = loadMap(opts.albedoUrl, true, opts.flipY, rep);
-  const normal = loadMap(opts.normalUrl, false, opts.flipY, rep);
-  const orm = loadMap(opts.ormUrl, false, opts.flipY, rep);
+  let matRef: THREE.MeshStandardMaterial | null = null;
+  const markDirty = () => {
+    if (matRef) matRef.needsUpdate = true;
+  };
+  const albedo = loadMap(opts.albedoUrl, true, opts.flipY, rep, markDirty);
+  const normal = loadMap(opts.normalUrl, false, opts.flipY, rep, markDirty);
+  const orm = loadMap(opts.ormUrl, false, opts.flipY, rep, markDirty);
   orm.channel = 0;
-  const depth = loadMap(opts.depthUrl, false, opts.flipY, rep);
+  const depth = loadMap(opts.depthUrl, false, opts.flipY, rep, markDirty);
   const emissive = opts.emissiveUrl
-    ? loadMap(opts.emissiveUrl, true, opts.flipY, rep)
+    ? loadMap(opts.emissiveUrl, true, opts.flipY, rep, markDirty)
     : null;
 
   const mat = new THREE.MeshStandardMaterial({
@@ -230,8 +245,8 @@ export function createPomMaterial(opts: PomMaterialOptions): THREE.MeshStandardM
     metalnessMap: orm,
     aoMap: orm,
     aoMapIntensity: opts.aoMapIntensity ?? 0.72,
-    roughness: opts.roughness ?? 1.0,
-    metalness: opts.metalness ?? 1.0,
+    roughness: opts.roughness ?? 0.92,
+    metalness: opts.metalness ?? 0.84,
     ...(emissive
       ? {
           emissiveMap: emissive,
@@ -240,6 +255,7 @@ export function createPomMaterial(opts: PomMaterialOptions): THREE.MeshStandardM
         }
       : {}),
   });
+  matRef = mat;
 
   attachPomShader(mat, depth, opts.pomScale, opts.pomClamp);
   return mat;

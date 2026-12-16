@@ -620,6 +620,7 @@ function handleGamepadMenus(dt: number): void {
   }
 
   if (nav.confirm) {
+    soundEngine.unlockAudio();
     if (cur instanceof HTMLSelectElement) {
       cur.selectedIndex = (cur.selectedIndex + 1) % cur.options.length;
       cur.dispatchEvent(new Event('change', { bubbles: true }));

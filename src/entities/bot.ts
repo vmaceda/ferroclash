@@ -69,10 +69,12 @@ function getEnemyPbrMaterial(id: ArchetypeId): THREE.MeshStandardMaterial {
     depthUrl: `${base}/depth.png${v}`,
     emissiveUrl: `${base}/emissive.png${v}`,
     flipY: false,
-    pomScale: 0.011,
-    pomClamp: 0.0065,
+    pomScale: 0.008,
+    pomClamp: 0.0055,
     aoMapIntensity: 0.75,
-    emissiveIntensity: 1.65,
+    roughness: 0.9,
+    metalness: 0.82,
+    emissiveIntensity: 1.75,
   });
 
   enemyPbrMaterials.set(id, mat);
@@ -85,6 +87,19 @@ const pendingBots = new Set<BotEntity>();
 function ensureEnemiesLoaded(): void {
   if (enemyLoadStarted) return;
   enemyLoadStarted = true;
+  const ids: ArchetypeId[] = [
+    'trooper',
+    'shredder',
+    'bastion',
+    'wraith',
+    'gladiator_red',
+    'gladiator_blue',
+    'gladiator_gold',
+  ];
+  // Pre-warm all 7 enemy PBR texture sets in parallel with GLB download
+  for (const id of ids) {
+    getEnemyPbrMaterial(id);
+  }
   const loader = new GLTFLoader();
   loader.load(
     './models/enemies.glb?v=20261214_5',
@@ -94,15 +109,6 @@ function ensureEnemiesLoaded(): void {
           enemyClips.set(clip.name, clip);
         }
       }
-      const ids: ArchetypeId[] = [
-        'trooper',
-        'shredder',
-        'bastion',
-        'wraith',
-        'gladiator_red',
-        'gladiator_blue',
-        'gladiator_gold',
-      ];
       for (const id of ids) {
         const node = gltf.scene.getObjectByName(`enemy_${id}`);
         if (node) {
