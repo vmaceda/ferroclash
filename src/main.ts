@@ -8,6 +8,8 @@ import { HUD } from './ui/hud';
 
 const app = document.getElementById('app')!;
 
+const SETTINGS_STORAGE_KEY = 'ferroclash_settings_v1';
+
 const settings: GameSettings = {
   fov: 95,
   mouseSensitivity: 1.0,
@@ -21,7 +23,25 @@ const settings: GameSettings = {
   sfxVolume: 0.42,
   musicVolume: 0.75,
   mutatorPreference: 'auto',
+  invertY: false,
 };
+
+try {
+  const savedRaw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+  if (savedRaw) {
+    Object.assign(settings, JSON.parse(savedRaw));
+  }
+} catch {
+  // Ignore storage restrictions in embedded iframes
+}
+
+function saveSettings(): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage restrictions
+  }
+}
 
 const buildLabel = `BUILD #${__BUILD_NUMBER__} • ${__BUILD_SHA__}`;
 const buildFullLabel = `v${__APP_VERSION__} // ${buildLabel} (${__BUILD_DATE__})`;
@@ -110,7 +130,15 @@ menuOverlay.innerHTML = `
       </div>
       <div class="row">
         <span>AUTO-FIRE + ASSIST</span>
-        <label style="cursor:pointer;"><input type="checkbox" id="chk-autofire" checked /> Enabled</label>
+        <label style="cursor:pointer;"><input type="checkbox" id="chk-autofire" ${settings.mobileAutoFire ? 'checked' : ''} /> Enabled</label>
+      </div>
+      <div class="row">
+        <span>INVERT Y AXIS</span>
+        <label style="cursor:pointer;"><input type="checkbox" id="chk-inverty" ${settings.invertY ? 'checked' : ''} /> Inverted</label>
+      </div>
+      <div class="row">
+        <span>DISPLAY MODE</span>
+        <button class="btn" id="btn-fullscreen" style="padding:6px 12px;font-size:0.78rem;">FULLSCREEN: OFF</button>
       </div>
     </div>
 
@@ -161,6 +189,14 @@ pauseOverlay.innerHTML = `
         <input type="range" id="pause-music" min="0" max="100" step="5" value="${Math.round(settings.musicVolume * 100)}" />
         <span class="slider-val" id="pause-val-music">${Math.round(settings.musicVolume * 100)}%</span>
       </div>
+    </div>
+    <div class="row" style="margin-top:6px;">
+      <span>INVERT Y AXIS</span>
+      <label style="cursor:pointer;"><input type="checkbox" id="pause-inverty" ${settings.invertY ? 'checked' : ''} /> Inverted</label>
+    </div>
+    <div class="row" style="margin-top:6px;">
+      <span>DISPLAY MODE</span>
+      <button class="btn" id="pause-fullscreen" style="padding:6px 12px;font-size:0.78rem;">FULLSCREEN: OFF</button>
     </div>
     <button class="btn btn-primary" id="btn-resume">RESUME COMBAT</button>
     <button class="btn" id="btn-new-seed" style="width:100%;margin-top:10px;">NEW RANDOM STAGE</button>
@@ -225,6 +261,47 @@ function syncSettingsUI(): void {
   menuOverlay.querySelector('#val-music')!.textContent = `${musPct}%`;
   (pauseOverlay.querySelector('#pause-music') as HTMLInputElement).value = String(musPct);
   pauseOverlay.querySelector('#pause-val-music')!.textContent = `${musPct}%`;
+
+  (menuOverlay.querySelector('#chk-inverty') as HTMLInputElement).checked = settings.invertY;
+  (pauseOverlay.querySelector('#pause-inverty') as HTMLInputElement).checked = settings.invertY;
+  saveSettings();
+}
+
+function syncFullscreenUI(): void {
+  const isFs = Boolean(document.fullscreenElement);
+  const label = `FULLSCREEN: ${isFs ? 'ON' : 'OFF'}`;
+  menuOverlay.querySelector('#btn-fullscreen')!.textContent = label;
+  pauseOverlay.querySelector('#pause-fullscreen')!.textContent = label;
+}
+
+function toggleFullscreen(): void {
+  try {
+    if (!document.fullscreenElement) {
+      Promise.resolve(document.documentElement.requestFullscreen?.()).catch(() => {});
+    } else {
+      Promise.resolve(document.exitFullscreen?.()).catch(() => {});
+    }
+  } catch {
+    // Ignore fullscreen rejections in restricted embeds
+  }
+}
+
+document.addEventListener('fullscreenchange', syncFullscreenUI);
+syncFullscreenUI();
+
+for (const fsBtn of [menuOverlay.querySelector('#btn-fullscreen'), pauseOverlay.querySelector('#pause-fullscreen')]) {
+  fsBtn?.addEventListener('click', () => {
+    soundEngine.playUiClick();
+    toggleFullscreen();
+  });
+}
+
+for (const invChk of [menuOverlay.querySelector('#chk-inverty'), pauseOverlay.querySelector('#pause-inverty')]) {
+  invChk?.addEventListener('change', (e) => {
+    soundEngine.playUiClick();
+    settings.invertY = (e.target as HTMLInputElement).checked;
+    syncSettingsUI();
+  });
 }
 
 function wireSlider(selector: string, onChange: (val: number) => void): void {
@@ -372,8 +449,13 @@ endOverlay.querySelector('#btn-end-menu')!.addEventListener('click', () => {
   world.initMenuShowcase(selectedMode, currentSeed);
 });
 
-// Click canvas to re-acquire pointer lock during combat; press T for random character taunt
+// Click canvas to re-acquire pointer lock during combat; press T for random character taunt; F11 toggles fullscreen
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'F11') {
+    e.preventDefault();
+    toggleFullscreen();
+    return;
+  }
   if (e.code === 'KeyT' && !e.repeat && inGame && !world.paused && !world.matchOver && !world.stageCleared) {
     world.triggerPlayerTaunt();
   }

@@ -292,6 +292,10 @@ export class InputManager {
       this.prevTouchAltFire = this.touchAltFire;
     }
 
+    if (settings.invertY) {
+      lookDeltaY = -lookDeltaY;
+    }
+
     const len = Math.hypot(moveX, moveZ);
     if (len > 1) {
       moveX /= len;

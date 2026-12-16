@@ -192,6 +192,7 @@ export interface GameSettings {
   sfxVolume: number;
   musicVolume: number;
   mutatorPreference: MutatorPreference;
+  invertY: boolean;
 }
 
 export interface Augment {
