@@ -1611,10 +1611,36 @@ export class GameWorld {
 
         let objPos: THREE.Vector3 | null = null;
         if (this.mode === 'ctf' && this.level.redFlagPos && this.level.blueFlagPos) {
+          const ownBase = bot.team === 'red' ? this.level.redFlagPos : this.level.blueFlagPos;
+          const enemyBase = bot.team === 'red' ? this.level.blueFlagPos : this.level.redFlagPos;
+          const ownDropped = bot.team === 'red' ? this.redFlagDroppedPos : this.blueFlagDroppedPos;
+          const enemyDropped = bot.team === 'red' ? this.blueFlagDroppedPos : this.redFlagDroppedPos;
+          const enemyCarrier =
+            bot.team === 'red'
+              ? (this.player.alive && this.player.carryingFlag === 'red'
+                  ? this.player.pos
+                  : this.bots.find((b) => b.alive && b.carryingFlag === 'red')?.pos ?? null)
+              : (this.bots.find((b) => b.alive && b.carryingFlag === 'blue')?.pos ?? null);
+          const isDefender = bot.id.endsWith('_0');
+
           if (bot.carryingFlag !== 'none') {
-            objPos = bot.team === 'red' ? this.level.redFlagPos : this.level.blueFlagPos;
-          } else if (Math.random() < 0.65) {
-            objPos = bot.team === 'red' ? (this.blueFlagDroppedPos ?? this.level.blueFlagPos) : (this.redFlagDroppedPos ?? this.level.redFlagPos);
+            // Scoring run: sprint straight home
+            objPos = ownBase;
+          } else if (ownDropped) {
+            // Dropped friendly flag: everyone prioritizes recovering it
+            objPos = ownDropped;
+          } else if (enemyCarrier && (isDefender || bot.pos.distanceTo(enemyCarrier) < 34)) {
+            // Aggressively intercept the enemy flag carrier!
+            objPos = enemyCarrier;
+          } else if (isDefender) {
+            // Dedicated Defender guards home flag & intercepts intruders approaching base
+            const threatNearBase = aiTargets.find(
+              (t) => t.alive && t.team !== bot.team && t.pos.distanceTo(ownBase) < 26
+            );
+            objPos = threatNearBase ? threatNearBase.pos : ownBase;
+          } else {
+            // Flag Runner / Interceptor aggressively steals enemy flag
+            objPos = enemyDropped ?? enemyBase;
           }
         } else if (this.mode === 'deathmatch' && bot.alive && bot.health < bot.maxHealth * 0.55) {
           let bestPkDist = Infinity;

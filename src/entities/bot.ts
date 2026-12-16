@@ -620,13 +620,19 @@ export class BotEntity {
         }
       }
     } else if (objectivePos || waypoints.length > 0) {
-      const dest = objectivePos ?? this.pickWaypoint(waypoints);
+      const dest = objectivePos
+        ? this.pickWaypointToward(waypoints, objectivePos)
+        : this.pickWaypoint(waypoints);
       if (dest) {
         const toDest = dest.clone().sub(this.pos);
         toDest.y = 0;
         if (toDest.length() > 0.2) {
           toDest.normalize();
           wishDir.copy(toDest);
+          if (bestTarget && bestTarget.dist < 16 && this.carryingFlag === 'none') {
+            const right = new THREE.Vector3(toDest.z, 0, -toDest.x);
+            wishDir.addScaledVector(right, this.strafeDir * 0.42).normalize();
+          }
           if (!bestTarget) this.yaw = Math.atan2(toDest.x, toDest.z);
         }
       }
@@ -759,6 +765,38 @@ export class BotEntity {
         }
       }
     }
+  }
+
+  private pickWaypointToward(waypoints: Waypoint[], goal: THREE.Vector3): THREE.Vector3 {
+    if (waypoints.length === 0 || this.pos.distanceTo(goal) <= 13) return goal;
+    let nearIdx = 0;
+    let nearD = Infinity;
+    for (let i = 0; i < waypoints.length; i++) {
+      const d = this.pos.distanceToSquared(waypoints[i].position);
+      if (d < nearD) {
+        nearD = d;
+        nearIdx = i;
+      }
+    }
+    const wp = waypoints[nearIdx];
+    let bestPos = wp.position;
+    let bestGoalD = wp.position.distanceToSquared(goal);
+    for (const nIdx of wp.neighbors) {
+      const nWp = waypoints[nIdx];
+      if (!nWp) continue;
+      const dGoal = nWp.position.distanceToSquared(goal);
+      if (dGoal < bestGoalD) {
+        bestGoalD = dGoal;
+        bestPos = nWp.position;
+      }
+    }
+    if (wp.jumpPadTarget !== undefined && waypoints[wp.jumpPadTarget]) {
+      const jpWp = waypoints[wp.jumpPadTarget];
+      if (jpWp.position.distanceToSquared(goal) < bestGoalD) {
+        bestPos = wp.position;
+      }
+    }
+    return bestPos;
   }
 
   private pickWaypoint(waypoints: Waypoint[]): THREE.Vector3 | null {

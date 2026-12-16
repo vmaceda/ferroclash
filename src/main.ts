@@ -49,7 +49,7 @@ const buildFullLabel = `v${__APP_VERSION__} // ${buildLabel} (${__BUILD_DATE__})
 
 const world = new GameWorld(app, settings);
 
-let selectedMode: GameModeType = 'gauntlet';
+let selectedMode: GameModeType = 'deathmatch';
 let currentSeed = randomSeedString();
 let inGame = false;
 
@@ -64,9 +64,9 @@ menuOverlay.innerHTML = `
   <div class="panel">
     <div class="hazard-bar"></div>
     <div class="mode-grid">
-      <button class="btn active" data-mode="gauntlet">GAUNTLET<br/><small>Procedural Stages</small></button>
-      <button class="btn" data-mode="deathmatch">DEATHMATCH<br/><small>3-Tier Arena Bots</small></button>
+      <button class="btn active" data-mode="deathmatch">DEATHMATCH<br/><small>3-Tier Arena Bots</small></button>
       <button class="btn" data-mode="ctf">CAPTURE FLAG<br/><small>Dual-Keep CTF</small></button>
+      <button class="btn" data-mode="gauntlet">GAUNTLET<br/><small>Procedural Stages</small></button>
     </div>
 
     <div class="settings-grid">
@@ -556,6 +556,7 @@ soundEngine.startMenuMusic(true);
 // Gamepad Menu Navigation Controller
 let activeGpOverlay: HTMLElement | null = null;
 let gpFocusIdx = 0;
+let gpOverlayGrace = 0;
 
 function handleGamepadMenus(dt: number): void {
   const overlay = !inGame
@@ -587,6 +588,12 @@ function handleGamepadMenus(dt: number): void {
     activeGpOverlay?.querySelectorAll('.gp-focus').forEach((el) => el.classList.remove('gp-focus'));
     activeGpOverlay = overlay;
     gpFocusIdx = 0;
+    gpOverlayGrace = 0.16;
+  }
+  if (gpOverlayGrace > 0) {
+    gpOverlayGrace -= dt;
+    items.forEach((el, idx) => el.classList.toggle('gp-focus', idx === gpFocusIdx));
+    return;
   }
   gpFocusIdx = Math.max(0, Math.min(items.length - 1, gpFocusIdx));
 
@@ -616,6 +623,10 @@ function handleGamepadMenus(dt: number): void {
     } else if (cur instanceof HTMLSelectElement) {
       cur.selectedIndex = (cur.selectedIndex + dir + cur.options.length) % cur.options.length;
       cur.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (cur.hasAttribute('data-mode')) {
+      gpFocusIdx = (gpFocusIdx + dir + items.length) % items.length;
+      soundEngine.playUiHover();
+      items.forEach((el, idx) => el.classList.toggle('gp-focus', idx === gpFocusIdx));
     }
   }
 

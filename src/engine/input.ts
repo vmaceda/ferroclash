@@ -182,6 +182,23 @@ export class InputManager {
     }
   }
 
+  private getActiveGamepad(): Gamepad | null {
+    const pads = navigator.getGamepads?.();
+    if (!pads) return null;
+    let fallback: Gamepad | null = null;
+    for (const pad of pads) {
+      if (!pad || !pad.connected) continue;
+      if (!fallback) fallback = pad;
+      const hasPressed = pad.buttons.some((b) => b && (b.pressed || b.value > 0.35));
+      const hasAxis = pad.axes.some((a) => Math.abs(a) > 0.25);
+      if (hasPressed || hasAxis) return pad;
+      if (pad.mapping === 'standard' && fallback.mapping !== 'standard') {
+        fallback = pad;
+      }
+    }
+    return fallback;
+  }
+
   pollMenu(dt: number): GamepadMenuInput {
     const out: GamepadMenuInput = {
       up: false,
@@ -193,35 +210,32 @@ export class InputManager {
       pause: false,
     };
     if (this.menuNavCooldown > 0) this.menuNavCooldown -= dt;
-    const pads = navigator.getGamepads?.();
-    if (!pads) return out;
-    for (const pad of pads) {
-      if (!pad) continue;
-      const btn = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
-      const justBtn = (idx: number) => btn(idx) && !this.prevMenuButtons[idx];
+    const pad = this.getActiveGamepad();
+    if (!pad) return out;
 
-      const lx = pad.axes[0] || 0;
-      const ly = pad.axes[1] || 0;
-      const navY = (btn(12) ? -1 : 0) + (btn(13) ? 1 : 0) + (Math.abs(ly) > 0.55 ? Math.sign(ly) : 0);
-      const navX = (btn(14) ? -1 : 0) + (btn(15) ? 1 : 0) + (Math.abs(lx) > 0.55 ? Math.sign(lx) : 0);
+    const btn = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
+    const justBtn = (idx: number) => btn(idx) && !this.prevMenuButtons[idx];
 
-      if ((navY !== 0 || navX !== 0) && this.menuNavCooldown <= 0) {
-        if (navY < 0) out.up = true;
-        if (navY > 0) out.down = true;
-        if (navX < 0) out.left = true;
-        if (navX > 0) out.right = true;
-        this.menuNavCooldown = 0.2;
-      } else if (navY === 0 && navX === 0) {
-        this.menuNavCooldown = 0;
-      }
+    const lx = pad.axes[0] || 0;
+    const ly = pad.axes[1] || 0;
+    const navY = (btn(12) ? -1 : 0) + (btn(13) ? 1 : 0) + (Math.abs(ly) > 0.5 ? Math.sign(ly) : 0);
+    const navX = (btn(14) ? -1 : 0) + (btn(15) ? 1 : 0) + (Math.abs(lx) > 0.5 ? Math.sign(lx) : 0);
 
-      if (justBtn(0)) out.confirm = true; // A
-      if (justBtn(1)) out.back = true;    // B
-      if (justBtn(9)) out.pause = true;   // Start / Menu
-
-      this.prevMenuButtons = pad.buttons.map((b) => Boolean(b?.pressed));
-      break;
+    if ((navY !== 0 || navX !== 0) && this.menuNavCooldown <= 0) {
+      if (navY < 0) out.up = true;
+      if (navY > 0) out.down = true;
+      if (navX < 0) out.left = true;
+      if (navX > 0) out.right = true;
+      this.menuNavCooldown = 0.2;
+    } else if (navY === 0 && navX === 0) {
+      this.menuNavCooldown = 0;
     }
+
+    if (justBtn(0)) out.confirm = true; // A
+    if (justBtn(1)) out.back = true;    // B
+    if (justBtn(9)) out.pause = true;   // Start / Menu
+
+    this.prevMenuButtons = pad.buttons.map((b) => Boolean(b?.pressed));
     return out;
   }
 
@@ -271,53 +285,49 @@ export class InputManager {
     this.pendingPause = false;
 
     let usingGamepad = false;
-    const pads = navigator.getGamepads?.();
-    if (pads) {
-      for (const pad of pads) {
-        if (!pad) continue;
-        usingGamepad = true;
-        const deadzone = 0.16;
-        const lx = Math.abs(pad.axes[0] || 0) > deadzone ? pad.axes[0] : 0;
-        const ly = Math.abs(pad.axes[1] || 0) > deadzone ? pad.axes[1] : 0;
-        const rx = Math.abs(pad.axes[2] || 0) > deadzone ? pad.axes[2] : 0;
-        const ry = Math.abs(pad.axes[3] || 0) > deadzone ? pad.axes[3] : 0;
+    const pad = this.getActiveGamepad();
+    if (pad) {
+      usingGamepad = true;
+      const deadzone = 0.16;
+      const lx = Math.abs(pad.axes[0] || 0) > deadzone ? pad.axes[0] : 0;
+      const ly = Math.abs(pad.axes[1] || 0) > deadzone ? pad.axes[1] : 0;
+      const rx = Math.abs(pad.axes[2] || 0) > deadzone ? pad.axes[2] : 0;
+      const ry = Math.abs(pad.axes[3] || 0) > deadzone ? pad.axes[3] : 0;
 
-        if (Math.abs(lx) > 0.01) moveX = lx;
-        if (Math.abs(ly) > 0.01) moveZ = -ly;
+      if (Math.abs(lx) > 0.01) moveX = lx;
+      if (Math.abs(ly) > 0.01) moveZ = -ly;
 
-        // Exponential look curve for crisp Xbox stick feel
-        const rxSigned = Math.sign(rx) * Math.pow(Math.abs(rx), 1.6);
-        const rySigned = Math.sign(ry) * Math.pow(Math.abs(ry), 1.6);
-        lookDeltaX += rxSigned * settings.gamepadSensitivity * dt * 2.8;
-        lookDeltaY += rySigned * settings.gamepadSensitivity * dt * 2.1;
+      // Exponential look curve for crisp Xbox stick feel
+      const rxSigned = Math.sign(rx) * Math.pow(Math.abs(rx), 1.6);
+      const rySigned = Math.sign(ry) * Math.pow(Math.abs(ry), 1.6);
+      lookDeltaX += rxSigned * settings.gamepadSensitivity * dt * 2.8;
+      lookDeltaY += rySigned * settings.gamepadSensitivity * dt * 2.1;
 
-        const btn = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
-        const justBtn = (idx: number) => btn(idx) && !this.prevGamepadButtons[idx];
+      const btn = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
+      const justBtn = (idx: number) => btn(idx) && !this.prevGamepadButtons[idx];
 
-        if (btn(0)) jumpHeld = true; // A
-        if (justBtn(0)) jumpPressed = true;
-        if (justBtn(1) || justBtn(4)) dodgePressed = true; // B or LB
-        if (justBtn(3) || justBtn(5)) weaponDelta += 1; // Y or RB
-        if (justBtn(14)) weaponDelta -= 1; // D-Pad Left
-        if (justBtn(15)) weaponDelta += 1; // D-Pad Right
-        if (justBtn(9)) pausePressed = true; // Start / Menu button pauses game
+      if (btn(0)) jumpHeld = true; // A
+      if (justBtn(0)) jumpPressed = true;
+      if (justBtn(1) || justBtn(4)) dodgePressed = true; // B or LB
+      if (justBtn(3) || justBtn(5)) weaponDelta += 1; // Y or RB
+      if (justBtn(14)) weaponDelta -= 1; // D-Pad Left
+      if (justBtn(15)) weaponDelta += 1; // D-Pad Right
+      if (justBtn(9)) pausePressed = true; // Start / Menu button pauses game
 
-        const rt = (pad.buttons[7]?.value ?? 0) > 0.35;
-        const prevRt = this.prevGamepadButtons[7] ?? false;
-        const lt = (pad.buttons[6]?.value ?? 0) > 0.35;
-        const prevLt = this.prevGamepadButtons[6] ?? false;
+      const rt = (pad.buttons[7]?.value ?? 0) > 0.35;
+      const prevRt = this.prevGamepadButtons[7] ?? false;
+      const lt = (pad.buttons[6]?.value ?? 0) > 0.35;
+      const prevLt = this.prevGamepadButtons[6] ?? false;
 
-        if (rt) fireHeld = true;
-        if (rt && !prevRt) fireJustPressed = true;
-        if (lt) altFireHeld = true;
-        if (lt && !prevLt) altFireJustPressed = true;
-        if (!lt && prevLt) altFireJustReleased = true;
+      if (rt) fireHeld = true;
+      if (rt && !prevRt) fireJustPressed = true;
+      if (lt) altFireHeld = true;
+      if (lt && !prevLt) altFireJustPressed = true;
+      if (!lt && prevLt) altFireJustReleased = true;
 
-        this.prevGamepadButtons = pad.buttons.map((b, idx) =>
-          idx === 6 || idx === 7 ? b.value > 0.35 : b.pressed
-        );
-        break;
-      }
+      this.prevGamepadButtons = pad.buttons.map((b, idx) =>
+        idx === 6 || idx === 7 ? b.value > 0.35 : b.pressed
+      );
     }
 
     // Mobile Touch merge (automatically hidden when playing with a gamepad in AUTO mode)
