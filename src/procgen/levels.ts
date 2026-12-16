@@ -548,7 +548,9 @@ function buildCTFLevel(
       addBox(b.blocks, side * 23.5, -0.6, 0, 5.2, 0.6, 84, 'grate');
       addBox(b.blocks, side * 20.2, 0, 0, 0.8, 1.1, 76, 'hazard');
       b.addWp(side * 23.5, 0.5, -28);
+      b.addWp(side * 23.5, 0.5, -14);
       b.addWp(side * 23.5, 0.5, 0);
+      b.addWp(side * 23.5, 0.5, 14);
       b.addWp(side * 23.5, 0.5, 28);
       b.addPickup(side * 23.5, 0.6, 0, side === -1 ? 'armor' : 'velocity');
     }
@@ -646,9 +648,12 @@ function buildCTFLevel(
       addBox(b.blocks, 7.5, -4.2, dir * 20, 9, 3.2, 2.2, 'steel');
       addBox(b.blocks, 0, -4.2, dir * 10, 10, 3.2, 2.2, 'conduit');
       b.addWp(0, -3.7, dir * 32);
+      b.addWp(0, -3.7, dir * 20);
       b.addWp(-13, -3.7, dir * 20);
       b.addWp(13, -3.7, dir * 20);
       b.addWp(0, -3.7, dir * 15);
+      b.addWp(-8, -3.7, dir * 14);
+      b.addWp(8, -3.7, dir * 14);
       b.addWp(-10, -3.7, dir * 6);
       b.addWp(10, -3.7, dir * 6);
       b.addWp(0, 0.5, dir * 44);
@@ -686,6 +691,7 @@ function buildCTFLevel(
     b.addWp(12, 5.1, 0);
     for (const side of [-1, 1] as const) {
       addBox(b.blocks, side * 23, -1, 0, 8, 1, 88, 'steel');
+      addBox(b.blocks, side * 28.5, 0, 0, 2, 10, 88, 'steel');
       const jpO = new THREE.Vector3(side * 23, 0.1, 0);
       const jpT = new THREE.Vector3(side * 12, 5.4, 0);
       b.addJumpPad(`jp_ctf_sub_${side}`, jpO, jpT, 3.0, 2.0);
@@ -721,11 +727,10 @@ function buildCTFLevel(
     b.addWp(-6, -3.3, 0);
     b.addWp(6, -3.3, 0);
 
-    // Central ground-level labyrinth deck (Y = 0, z in [-26, 26])
-    addBox(b.blocks, 0, -0.6, 0, 28, 0.6, 52, 'floor');
+    // Central ground-level labyrinth deck (Y = 0, z in [-26, 26], x in [-28, 28])
+    addBox(b.blocks, 0, -0.6, 0, 56, 0.6, 52, 'floor');
     for (const dir of [-1, 1] as const) {
-      addBox(b.blocks, -13.5, -1, dir * 35, 5, 1, 18, 'grate');
-      addBox(b.blocks, 13.5, -1, dir * 35, 5, 1, 18, 'grate');
+      addBox(b.blocks, 0, -1, dir * 35, 54, 1, 18, 'floor');
       b.addWp(-13.5, 0.5, dir * 35);
       b.addWp(13.5, 0.5, dir * 35);
       // Courtyard maze walls
@@ -741,6 +746,7 @@ function buildCTFLevel(
     // Outer flank viaducts + elevated sniper platforms (Y = 4.8) + upper sky-bridge
     for (const side of [-1, 1] as const) {
       addBox(b.blocks, side * 23, -1, 0, 8, 1, 88, 'steel');
+      addBox(b.blocks, side * 28.5, 0, 0, 2, 10, 88, 'steel');
       addBox(b.blocks, side * 23, 4.2, 0, 9, 0.6, 14, 'grate');
       const platWp = b.addWp(side * 23, 5.3, 0);
       for (const dir of [-1, 1] as const) {

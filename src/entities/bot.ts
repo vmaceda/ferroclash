@@ -609,7 +609,7 @@ export class BotEntity {
 
     const wishDir = new THREE.Vector3();
 
-    if (bestTarget && (!objectivePos || (bestTarget.dist < 24 && this.carryingFlag === 'none'))) {
+    if (bestTarget && !objectivePos) {
       const toTarget = bestTarget.pos.clone().sub(this.pos);
       toTarget.y = 0;
       const dist = toTarget.length();
@@ -908,9 +908,6 @@ export class BotEntity {
     }
 
     if (this.pathCacheTimer > 0 && this.pathCacheGoalIdx === goalIdx && this.pathCacheNextIdx >= 0 && waypoints[this.pathCacheNextIdx]) {
-      if (this.pos.distanceTo(waypoints[startIdx].position) > 3.2 && startIdx !== this.pathCacheNextIdx) {
-        return waypoints[startIdx].position;
-      }
       return waypoints[this.pathCacheNextIdx].position;
     }
 
@@ -975,9 +972,6 @@ export class BotEntity {
     this.pathCacheNextIdx = nextIdx;
     this.pathCacheTimer = 0.25;
 
-    if (this.pos.distanceTo(waypoints[startIdx].position) > 3.5 && nextIdx !== startIdx) {
-      return waypoints[startIdx].position;
-    }
     return waypoints[nextIdx].position;
   }
 
