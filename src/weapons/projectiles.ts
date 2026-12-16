@@ -51,6 +51,7 @@ export interface Projectile {
   spiral?: SpiralParams;
   centerPos?: THREE.Vector3;
   forwardSpeed?: number;
+  homingTargetId?: string;
 }
 
 interface BeamTrail {
@@ -162,7 +163,8 @@ export class ProjectileSystem {
     vel: THREE.Vector3,
     damageMult = 1.0,
     splashMult = 1.0,
-    spiral?: SpiralParams
+    spiral?: SpiralParams,
+    homingTargetId?: string
   ): Projectile {
     let color = 0xff5a1f;
     let size = 0.24;
@@ -322,6 +324,7 @@ export class ProjectileSystem {
       spiral,
       centerPos: spiral ? pos.clone() : undefined,
       forwardSpeed: spiral ? vel.length() : undefined,
+      homingTargetId,
     };
     this.projectiles.push(p);
     return p;
@@ -746,6 +749,33 @@ export class ProjectileSystem {
       this.animateProjectileParts(p, dt);
 
       const prevPos = p.pos.clone();
+
+      // Homing steering toward locked target (Hydra-6 Alt-Fire Lock-On)
+      if (p.homingTargetId) {
+        const ht = targets.find((t) => t.id === p.homingTargetId && t.alive);
+        if (ht) {
+          const refPos = p.spiral && p.centerPos ? p.centerPos : p.pos;
+          const desiredDir = ht.center.clone().sub(refPos);
+          if (desiredDir.lengthSq() > 0.01) {
+            desiredDir.normalize();
+            const turnRate = Math.min(1, dt * 6.5);
+            if (p.spiral) {
+              p.spiral.baseDir.lerp(desiredDir, turnRate).normalize();
+              p.spiral.right.crossVectors(p.spiral.baseDir, new THREE.Vector3(0, 1, 0));
+              if (p.spiral.right.lengthSq() < 1e-4) p.spiral.right.set(1, 0, 0);
+              else p.spiral.right.normalize();
+              p.spiral.up.crossVectors(p.spiral.right, p.spiral.baseDir).normalize();
+            } else {
+              const speed = p.vel.length();
+              if (speed > 0.1) {
+                const curDir = p.vel.clone().divideScalar(speed);
+                curDir.lerp(desiredDir, turnRate).normalize();
+                p.vel.copy(curDir.multiplyScalar(speed));
+              }
+            }
+          }
+        }
+      }
 
       if (p.spiral && p.centerPos && p.forwardSpeed) {
         // True spiral corkscrew flight along baseDir (Hydra-6 Salvo)

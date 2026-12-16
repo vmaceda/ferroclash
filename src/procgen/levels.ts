@@ -16,6 +16,7 @@ import {
   Team,
   Waypoint,
 } from '../engine/types';
+import { raycastBlocks } from '../engine/physics';
 import { SeededRNG } from './rng';
 
 const GRAVITY = 26;
@@ -177,8 +178,12 @@ function isClearOfExclusions(x: number, z: number, zones: ExclusionZone[], extra
 function buildWaypointGraph(
   waypoints: Waypoint[],
   teleporters: LevelData['teleporters'],
-  maxLinkDist = 26
+  maxLinkDist = 26,
+  blocks?: AABB[],
+  hazardPits?: HazardPit[]
 ): void {
+  const tmpOrigin = new THREE.Vector3();
+  const tmpDir = new THREE.Vector3();
   for (let i = 0; i < waypoints.length; i++) {
     for (let j = i + 1; j < waypoints.length; j++) {
       const a = waypoints[i].position;
@@ -186,6 +191,26 @@ function buildWaypointGraph(
       const dy = Math.abs(a.y - b.y);
       const dist = a.distanceTo(b);
       if (dist <= maxLinkDist && dy <= 4.5) {
+        if (hazardPits && hazardPits.length > 0) {
+          const midX = (a.x + b.x) * 0.5;
+          const midY = (a.y + b.y) * 0.5;
+          const midZ = (a.z + b.z) * 0.5;
+          let overLava = false;
+          for (const pit of hazardPits) {
+            if (midX >= pit.minX && midX <= pit.maxX && midZ >= pit.minZ && midZ <= pit.maxZ && midY <= pit.lavaY + 2.2) {
+              overLava = true;
+              break;
+            }
+          }
+          if (overLava) continue;
+        }
+        if (blocks && blocks.length > 0 && dist > 1.2) {
+          const yLift = dy > 1.0 ? 1.35 : 0.95;
+          tmpOrigin.set(a.x, a.y + yLift, a.z);
+          tmpDir.set(b.x - a.x, b.y - a.y, b.z - a.z).normalize();
+          const hit = raycastBlocks(tmpOrigin, tmpDir, dist - 0.6, blocks);
+          if (hit && hit.distance < dist - 0.8) continue;
+        }
         if (!waypoints[i].neighbors.includes(j)) waypoints[i].neighbors.push(j);
         if (!waypoints[j].neighbors.includes(i)) waypoints[j].neighbors.push(i);
       }
@@ -517,7 +542,9 @@ function buildCTFLevel(
     for (const side of [-1, 1] as const) {
       addBox(b.blocks, side * 29, 0, 0, 2, 10, 88, 'steel');
       // Recessed magma trench under grated catwalk bypasses (bordered by hazard curbs)
-      b.addLavaPit(`lava_scurve_${side}`, side * 20.5, side * 26.5, -36, 36, -3.5);
+      const lavaMinX = Math.min(side * 20.5, side * 26.5);
+      const lavaMaxX = Math.max(side * 20.5, side * 26.5);
+      b.addLavaPit(`lava_scurve_${side}`, lavaMinX, lavaMaxX, -36, 36, -3.5);
       addBox(b.blocks, side * 23.5, -0.6, 0, 5.2, 0.6, 84, 'grate');
       addBox(b.blocks, side * 20.2, 0, 0, 0.8, 1.1, 76, 'hazard');
       b.addWp(side * 23.5, 0.5, -28);
@@ -545,8 +572,23 @@ function buildCTFLevel(
       b.addWp(0, 0.5, dir * 21);
       b.addWp(0, 0.5, dir * 7);
     }
-    b.addPickup(0, 0.6, 0, 'overcharge');
+    // Explicit S-curve corridor opening waypoints for wall-free BFS/Dijkstra pathing
+    b.addWp(12, 0.5, -36);
+    b.addWp(12, 0.5, -28);
+    b.addWp(12, 0.5, -21);
+    b.addWp(-12, 0.5, -21);
+    b.addWp(-12, 0.5, -14);
+    b.addWp(-12, 0.5, -7);
+    b.addWp(12, 0.5, -7);
     b.addWp(12, 0.5, 0);
+    b.addWp(12, 0.5, 7);
+    b.addWp(-12, 0.5, 7);
+    b.addWp(-12, 0.5, 14);
+    b.addWp(-12, 0.5, 21);
+    b.addWp(12, 0.5, 21);
+    b.addWp(12, 0.5, 28);
+    b.addWp(12, 0.5, 36);
+    b.addPickup(0, 0.6, 0, 'overcharge');
   } else if (archetype === 'reactor_chicane_labyrinth') {
     // Central Reactor Vault surrounded by winding L-bend corridors + upper grated catwalk ring
     addBox(b.blocks, 0, -1, 0, 56, 1, 88, 'floor');
@@ -582,7 +624,11 @@ function buildCTFLevel(
       b.addWp(-dir * 15, 0.5, dir * 36);
       b.addWp(dir * 15, 0.5, dir * 36);
       b.addWp(-dir * 15, 0.5, dir * 24);
+      b.addWp(0, 0.5, dir * 18);
+      b.addWp(-dir * 24, 0.5, dir * 18);
+      b.addWp(dir * 24, 0.5, dir * 18);
       b.addWp(dir * 15, 0.5, dir * 8);
+      b.addWp(-dir * 24, 0.5, 0);
       b.addWp(-dir * 15, 0.5, -dir * 4);
       b.addPickup(dir * 22, 0.6, dir * 16, dir === -1 ? 'armor' : 'velocity');
     }
@@ -802,7 +848,7 @@ function buildCTFLevel(
   b.addProp('ctf_flag_altar', 0, 0, -64, 0, 1.0, 1.0, 1.0);
   b.addProp('ctf_flag_altar', 0, 0, 64, Math.PI, 1.0, 1.0, 1.0);
 
-  buildWaypointGraph(b.waypoints, b.teleporters, 28);
+  buildWaypointGraph(b.waypoints, b.teleporters, 28, b.blocks, b.hazardPits);
 
   return {
     seed: seedStr,
@@ -1807,7 +1853,7 @@ function buildGauntletLevel(
   b.addProp('ctf_flag_altar', 0, 0, -64, 0, 1.0, 1.0, 1.0);
   b.addProp('ctf_flag_altar', 0, 0, 64, Math.PI, 1.0, 1.0, 1.0);
 
-  buildWaypointGraph(b.waypoints, b.teleporters, 28);
+  buildWaypointGraph(b.waypoints, b.teleporters, 28, b.blocks, b.hazardPits);
 
   return {
     seed: seedStr,

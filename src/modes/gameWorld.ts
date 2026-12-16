@@ -89,6 +89,8 @@ export interface HUDState {
   ammo: number;
   maxAmmo: number;
   hydraChambered: number;
+  hydraLockName: string | null;
+  hydraLockProgress: number;
   zoomed: boolean;
   overcharge: number;
   velocity: number;
@@ -229,6 +231,9 @@ export class GameWorld {
   private botLavaCooldowns = new Map<string, number>();
   private animTime = 0;
   private ambientVfxTimer = 0;
+  private hydraLockTargetId: string | null = null;
+  private hydraLockName: string | null = null;
+  private hydraLockProgress = 0;
 
   constructor(container: HTMLElement, public settings: GameSettings) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
@@ -1283,7 +1288,7 @@ export class GameWorld {
     const eye = p.getEyePosition();
     const spawnPos = eye.clone().addScaledVector(aimDir, 0.75);
 
-    // Hydra-6 Alt-Fire hold-to-load up to 6 rockets
+    // Hydra-6 Alt-Fire hold-to-load up to 6 rockets + target lock-on while charging
     if (wId === 'hydra') {
       if (input.altFireHeld && p.hydraChambered < 6 && p.ammo.hydra > p.hydraChambered) {
         p.hydraChargeTimer -= dt;
@@ -1294,9 +1299,57 @@ export class GameWorld {
           this.viewmodel.triggerChamberClick(p.hydraChambered);
         }
       }
+      if (input.altFireHeld && p.hydraChambered > 0) {
+        const minDot = Math.cos((12 * Math.PI) / 180);
+        let bestBot: { id: string; name: string; dot: number } | null = null;
+        for (const t of targets) {
+          if (!t.alive || t.id === 'player') continue;
+          if (p.team !== 'none' && t.team === p.team) continue;
+          const toT = t.center.clone().sub(eye);
+          const dist = toT.length();
+          if (dist > 75 || dist < 1.5) continue;
+          toT.divideScalar(dist);
+          const dot = toT.dot(aimDir);
+          if (dot >= minDot && (!bestBot || dot > bestBot.dot)) {
+            const hit = raycastBlocks(eye, toT, dist, this.level.blocks);
+            if (!hit || hit.distance >= dist - 0.8) {
+              const botObj = this.bots.find((b) => b.id === t.id);
+              bestBot = { id: t.id, name: botObj?.name ?? 'TARGET', dot };
+            }
+          }
+        }
+        if (bestBot) {
+          if (this.hydraLockTargetId === bestBot.id) {
+            const wasLocked = this.hydraLockProgress >= 1.0;
+            this.hydraLockProgress = Math.min(1.0, this.hydraLockProgress + dt / 0.45);
+            if (!wasLocked && this.hydraLockProgress >= 1.0) {
+              soundEngine.playUiClick();
+            }
+          } else {
+            this.hydraLockTargetId = bestBot.id;
+            this.hydraLockName = bestBot.name;
+            this.hydraLockProgress = dt / 0.45;
+          }
+        } else {
+          this.hydraLockProgress = Math.max(0, this.hydraLockProgress - dt * 1.6);
+          if (this.hydraLockProgress <= 0) {
+            this.hydraLockTargetId = null;
+            this.hydraLockName = null;
+          }
+        }
+      } else if (!input.altFireHeld && !input.altFireJustReleased) {
+        this.hydraLockTargetId = null;
+        this.hydraLockName = null;
+        this.hydraLockProgress = 0;
+      }
+
       if (input.altFireJustReleased && p.hydraChambered > 0) {
         const count = p.hydraChambered;
+        const lockedId = this.hydraLockProgress >= 1.0 ? (this.hydraLockTargetId ?? undefined) : undefined;
         p.hydraChambered = 0;
+        this.hydraLockTargetId = null;
+        this.hydraLockName = null;
+        this.hydraLockProgress = 0;
         p.ammo.hydra = Math.max(0, p.ammo.hydra - count);
         p.fireCooldown = 0.65 / rateMult;
         soundEngine.playWeaponFire('hydra', true);
@@ -1322,16 +1375,21 @@ export class GameWorld {
             pKind,
             'player',
             p.team,
-            'Hydra-6 Salvo',
+            lockedId ? 'Hydra-6 Homing' : 'Hydra-6 Salvo',
             spawnPos,
             aimDir.clone().multiplyScalar(36),
             dmgMult,
             splashMult,
-            spiral
+            spiral,
+            lockedId
           );
         }
         return;
       }
+    } else {
+      this.hydraLockTargetId = null;
+      this.hydraLockName = null;
+      this.hydraLockProgress = 0;
     }
 
     const wantPrimary = input.fireHeld || (input.usingTouch && this.settings.mobileAutoFire && autoFireReady);
@@ -1991,6 +2049,8 @@ export class GameWorld {
       ammo: this.player.ammo[this.player.currentWeapon],
       maxAmmo: def.maxAmmo,
       hydraChambered: this.player.hydraChambered,
+      hydraLockName: this.hydraLockName,
+      hydraLockProgress: this.hydraLockProgress,
       zoomed: this.player.zoomed,
       overcharge: this.player.overchargeTimer,
       velocity: this.player.velocityTimer,

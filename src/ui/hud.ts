@@ -286,12 +286,23 @@ export class HUD {
       this.hydraPips.classList.add('hidden');
     }
 
-    // Target nameplate + HP bar under crosshair
-    if (state.crosshairTarget) {
+    // Target nameplate + HP bar under crosshair (or Hydra-6 Alt-Fire Lock-On indicator)
+    if (state.hydraLockName && state.hydraChambered > 0) {
+      const locked = state.hydraLockProgress >= 1.0;
+      this.targetBar.classList.remove('hidden');
+      this.targetName.textContent = locked
+        ? `🎯 LOCKED: ${state.hydraLockName}`
+        : `🎯 LOCKING: ${state.hydraLockName}`;
+      this.targetName.style.color = locked ? '#ff4d4d' : '#facc15';
+      this.targetFill.style.width = `${Math.round(Math.min(1, state.hydraLockProgress) * 100)}%`;
+      this.targetFill.style.background = locked ? '#ff4d4d' : '#facc15';
+    } else if (state.crosshairTarget) {
       this.targetBar.classList.remove('hidden');
       this.targetName.textContent = `${state.crosshairTarget.name} (${state.crosshairTarget.dist}m)`;
+      this.targetName.style.color = '';
       const tPct = Math.max(0, Math.min(100, (state.crosshairTarget.health / Math.max(1, state.crosshairTarget.maxHealth)) * 100));
       this.targetFill.style.width = `${tPct}%`;
+      this.targetFill.style.background = '';
     } else {
       this.targetBar.classList.add('hidden');
     }

@@ -201,6 +201,8 @@ export class BotEntity {
   private pathCacheGoalIdx = -1;
   private pathCacheNextIdx = -1;
   private pathCacheTimer = 0;
+  private wallSlideTimer = 0;
+  private wallSlideSign = 1;
 
   constructor(
     id: string,
@@ -538,6 +540,7 @@ export class BotEntity {
     if (this.jumpPadCooldown > 0) this.jumpPadCooldown -= dt;
     if (this.jumpPadAirLockTimer > 0) this.jumpPadAirLockTimer -= dt;
     if (this.pathCacheTimer > 0) this.pathCacheTimer -= dt;
+    if (this.wallSlideTimer > 0) this.wallSlideTimer -= dt;
 
     // Stuck watchdog: if bot hasn't moved >= 1.2m in 6.0s, flag for recovery & hop
     if (this.pos.distanceToSquared(this.lastCheckPos) >= 1.44) {
@@ -742,6 +745,10 @@ export class BotEntity {
 
     if (wishDir.lengthSq() > 0) {
       wishDir.normalize();
+      if (this.wallSlideTimer > 0) {
+        const right = new THREE.Vector3(wishDir.z, 0, -wishDir.x);
+        wishDir.addScaledVector(right, this.wallSlideSign * 1.15).normalize();
+      }
       if (
         this.grounded &&
         this.jumpPadAirLockTimer <= 0 &&
@@ -784,6 +791,15 @@ export class BotEntity {
       ) {
         this.vel.y = 9.5;
         this.grounded = false;
+      } else if (upperHit && this.wallSlideTimer <= 0) {
+        // Full-height corridor wall: slide laterally toward the clearer side
+        const right = new THREE.Vector3(wishDir.z, 0, -wishDir.x);
+        const rightHit = raycastBlocks(stepCheckOrigin, right, 3.5, blocks);
+        const leftHit = raycastBlocks(stepCheckOrigin, right.clone().negate(), 3.5, blocks);
+        const rDist = rightHit ? rightHit.distance : 99;
+        const lDist = leftHit ? leftHit.distance : 99;
+        this.wallSlideSign = rDist >= lDist ? 1 : -1;
+        this.wallSlideTimer = 0.45;
       }
     }
 
@@ -939,7 +955,18 @@ export class BotEntity {
       nextIdx = prev[nextIdx];
     }
     if (prev[nextIdx] === -1) {
-      nextIdx = startIdx;
+      // Fallback: pick neighbor of startIdx closest to goal instead of freezing
+      let bestN = startIdx;
+      let bestND = Infinity;
+      for (const nIdx of waypoints[startIdx].neighbors) {
+        if (!waypoints[nIdx]) continue;
+        const d = waypoints[nIdx].position.distanceToSquared(goal);
+        if (d < bestND) {
+          bestND = d;
+          bestN = nIdx;
+        }
+      }
+      nextIdx = bestN;
     }
 
     this.pathCacheGoalIdx = goalIdx;
