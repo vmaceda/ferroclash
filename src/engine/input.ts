@@ -182,6 +182,10 @@ export class InputManager {
     }
   }
 
+  public isGamepadConnected(): boolean {
+    return this.getActiveGamepad() !== null;
+  }
+
   private getActiveGamepad(): Gamepad | null {
     const pads = navigator.getGamepads?.();
     if (!pads) return null;
@@ -189,9 +193,13 @@ export class InputManager {
     for (const pad of pads) {
       if (!pad || !pad.connected) continue;
       if (!fallback) fallback = pad;
-      const hasPressed = pad.buttons.some((b) => b && (b.pressed || b.value > 0.35));
-      const hasAxis = pad.axes.some((a) => Math.abs(a) > 0.25);
-      if (hasPressed || hasAxis) return pad;
+      const hasPressed = pad.buttons.some((b) => b && b.pressed);
+      const hasPrimaryAxis =
+        Math.abs(pad.axes[0] || 0) > 0.35 ||
+        Math.abs(pad.axes[1] || 0) > 0.35 ||
+        Math.abs(pad.axes[2] || 0) > 0.35 ||
+        Math.abs(pad.axes[3] || 0) > 0.35;
+      if (hasPressed || hasPrimaryAxis) return pad;
       if (pad.mapping === 'standard' && fallback.mapping !== 'standard') {
         fallback = pad;
       }
@@ -218,8 +226,19 @@ export class InputManager {
 
     const lx = pad.axes[0] || 0;
     const ly = pad.axes[1] || 0;
-    const navY = (btn(12) ? -1 : 0) + (btn(13) ? 1 : 0) + (Math.abs(ly) > 0.5 ? Math.sign(ly) : 0);
-    const navX = (btn(14) ? -1 : 0) + (btn(15) ? 1 : 0) + (Math.abs(lx) > 0.5 ? Math.sign(lx) : 0);
+    let hatY = 0;
+    let hatX = 0;
+    if (pad.axes.length > 9) {
+      const hat = pad.axes[9];
+      if (hat >= -1.05 && hat <= 1.05) {
+        if (hat < -0.65 || hat > 0.85) hatY = -1;
+        else if (hat > -0.15 && hat < 0.4) hatY = 1;
+        if (hat > -0.65 && hat < -0.15) hatX = 1;
+        else if (hat >= 0.4 && hat <= 0.85) hatX = -1;
+      }
+    }
+    const navY = (btn(12) ? -1 : 0) + (btn(13) ? 1 : 0) + hatY + (Math.abs(ly) > 0.45 ? Math.sign(ly) : 0);
+    const navX = (btn(14) ? -1 : 0) + (btn(15) ? 1 : 0) + hatX + (Math.abs(lx) > 0.45 ? Math.sign(lx) : 0);
 
     if ((navY !== 0 || navX !== 0) && this.menuNavCooldown <= 0) {
       if (navY < 0) out.up = true;

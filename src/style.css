@@ -816,5 +816,13 @@ select.btn option:checked {
 .gp-focus {
   outline: 2px solid #facc15 !important;
   outline-offset: 2px;
+  border-color: #facc15 !important;
+  color: #ffffff !important;
+  transform: scale(1.03);
+  filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.85));
   box-shadow: 0 0 16px rgba(250, 204, 21, 0.75) !important;
+}
+button.gp-focus,
+select.gp-focus {
+  background: linear-gradient(180deg, rgba(250, 204, 21, 0.32) 0%, rgba(234, 88, 12, 0.45) 100%) !important;
 }

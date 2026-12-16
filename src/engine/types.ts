@@ -194,6 +194,7 @@ export interface GameSettings {
   mutatorPreference: MutatorPreference;
   invertY: boolean;
   gamepadVibration: boolean;
+  ctfLimit: number;
 }
 
 export interface Augment {

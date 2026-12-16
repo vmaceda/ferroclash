@@ -500,7 +500,14 @@ function buildCTFLevel(
 ): LevelData {
   const b = new LevelBuilder();
   const halfLen = 84;
-  const ctfPool = ['bridge_viaducts', 'sky_spire_crossing', 'split_reactor', 'twin_lifts_citadel'] as const;
+  const ctfPool = [
+    'bridge_viaducts',
+    'sky_spire_crossing',
+    'split_reactor',
+    'twin_lifts_citadel',
+    'subterranean_maze',
+    'labyrinth_citadel',
+  ] as const;
   const ctfChoices = avoidLayoutId ? ctfPool.filter((id) => id !== avoidLayoutId) : [...ctfPool];
   const archetype = rng.pick(ctfChoices.length > 0 ? ctfChoices : ctfPool);
 
@@ -607,8 +614,7 @@ function buildCTFLevel(
     }
     b.addLavaPit('lava_react_n', -8.0, 8.0, -42, -13, -4.5);
     b.addLavaPit('lava_react_s', -8.0, 8.0, 13, 42, -4.5);
-  } else {
-    // twin_lifts_citadel: Flanking lower lanes + mirrored moving lifts up to central sky overpass
+  } else if (archetype === 'twin_lifts_citadel') {
     for (const side of [-1, 1]) {
       addBox(b.blocks, side * 16, -1, 0, 12, 1, 88, 'floor');
       addBox(b.blocks, side * 30, -4, 0, 10, 1, 108, 'grate');
@@ -628,6 +634,127 @@ function buildCTFLevel(
     b.addPickup(0, 6.0, 0, 'overcharge');
     b.addWp(0, 6.5, 0);
     b.addLavaPit('lava_tlc_mid', -9.2, 9.2, -42, 42, -4.5);
+  } else if (archetype === 'subterranean_maze') {
+    // Subterranean infiltration tunnel (z in [-35.6, 35.6], Y = -4.2) + flush stairs to keeps (z = +-44, Y = 0)
+    addBox(b.blocks, 0, -5.2, 0, 36, 1.0, 71.2, 'floor');
+    addSteps(b.blocks, 0, -4.2, -35.6, 0, -1, 7, 6.0, 1.2, 4.2, 'grate');
+    addSteps(b.blocks, 0, -4.2, 35.6, 0, 1, 7, 6.0, 1.2, 4.2, 'grate');
+
+    // Underground maze corridor walls (3.2m tall, leaving >= 4.5m corridors and 3.6m headroom)
+    for (const dir of [-1, 1] as const) {
+      addBox(b.blocks, -7.5, -4.2, dir * 20, 9, 3.2, 2.2, 'steel');
+      addBox(b.blocks, 7.5, -4.2, dir * 20, 9, 3.2, 2.2, 'steel');
+      addBox(b.blocks, 0, -4.2, dir * 10, 10, 3.2, 2.2, 'conduit');
+      b.addWp(0, -3.7, dir * 32);
+      b.addWp(-13, -3.7, dir * 20);
+      b.addWp(13, -3.7, dir * 20);
+      b.addWp(0, -3.7, dir * 15);
+      b.addWp(-10, -3.7, dir * 6);
+      b.addWp(10, -3.7, dir * 6);
+      b.addWp(0, 0.5, dir * 44);
+    }
+    addBox(b.blocks, -9, -4.2, 0, 2.4, 3.2, 12, 'steel');
+    addBox(b.blocks, 9, -4.2, 0, 2.4, 3.2, 12, 'steel');
+    b.addPickup(0, -3.6, 0, 'velocity');
+    b.addWp(0, -3.7, 0);
+
+    // Central ground-level overpass deck (Y = 0, z in [-24, 24]) above underground tunnel
+    addBox(b.blocks, 0, -0.6, 0, 22, 0.6, 48, 'floor');
+    for (const dir of [-1, 1] as const) {
+      // Stair bridges connecting overpass z = +-24 to keeps z = +-44 on flanks
+      addBox(b.blocks, -13, -1, dir * 34, 6, 1, 20, 'grate');
+      addBox(b.blocks, 13, -1, dir * 34, 6, 1, 20, 'grate');
+      b.addWp(-13, 0.5, dir * 34);
+      b.addWp(13, 0.5, dir * 34);
+      // Ground-level maze bunkers
+      addBox(b.blocks, -5.5, 0, dir * 14, 4.0, 2.6, 3.2, 'steel');
+      addBox(b.blocks, 5.5, 0, dir * 14, 4.0, 2.6, 3.2, 'steel');
+      b.addWp(0, 0.5, dir * 18);
+      b.addPickup(-13, 0.6, dir * 34, 'health');
+      b.addPickup(13, 0.6, dir * 34, 'armor');
+    }
+    addBox(b.blocks, 0, 0, 0, 4.2, 2.8, 4.2, 'trim');
+    b.addWp(-6, 0.5, 0);
+    b.addWp(6, 0.5, 0);
+
+    // Outer flank viaducts + upper cross-bridge platform (Y = 4.6)
+    const skyMidWp = b.addWp(0, 5.1, 0);
+    b.addWp(-12, 5.1, 0);
+    b.addWp(12, 5.1, 0);
+    for (const side of [-1, 1] as const) {
+      addBox(b.blocks, side * 23, -1, 0, 8, 1, 88, 'steel');
+      const jpO = new THREE.Vector3(side * 23, 0.1, 0);
+      const jpT = new THREE.Vector3(side * 12, 5.4, 0);
+      b.addJumpPad(`jp_ctf_sub_${side}`, jpO, jpT, 3.0, 2.0);
+      const jw = b.addWp(jpO.x, 0.5, jpO.z, true);
+      b.waypoints[jw].neighbors.push(skyMidWp);
+      b.waypoints[jw].jumpPadTarget = skyMidWp;
+      b.addWp(side * 23, 0.5, -24);
+      b.addWp(side * 23, 0.5, 24);
+    }
+    addBox(b.blocks, 0, 4.0, 0, 34, 0.6, 8, 'grate');
+    b.addProp('bridge_truss', 0, 4.6, 0, Math.PI / 2, 1.1, 1.0, 2.8);
+    b.addPickup(0, 4.6, 0, 'overcharge');
+  } else {
+    // labyrinth_citadel: dual underground stairs, bunker maze, elevated flank platforms & sky bridge
+    addBox(b.blocks, 0, -4.8, 0, 30, 1.0, 71.2, 'floor');
+    for (const dir of [-1, 1] as const) {
+      addSteps(b.blocks, -7, -3.8, dir * 35.6, 0, dir, 7, 4.5, 1.2, 3.8, 'grate');
+      addSteps(b.blocks, 7, -3.8, dir * 35.6, 0, dir, 7, 4.5, 1.2, 3.8, 'grate');
+      // Underground maze partitions
+      addBox(b.blocks, 0, -3.8, dir * 22, 12, 3.0, 2.2, 'steel');
+      addBox(b.blocks, -9, -3.8, dir * 10, 7, 3.0, 2.2, 'conduit');
+      addBox(b.blocks, 9, -3.8, dir * 10, 7, 3.0, 2.2, 'conduit');
+      b.addWp(-7, -3.3, dir * 32);
+      b.addWp(7, -3.3, dir * 32);
+      b.addWp(-11, -3.3, dir * 16);
+      b.addWp(11, -3.3, dir * 16);
+      b.addWp(0, -3.3, dir * 12);
+      b.addWp(-7, 0.5, dir * 44);
+      b.addWp(7, 0.5, dir * 44);
+    }
+    addBox(b.blocks, 0, -3.8, 0, 5, 3.0, 5, 'steel');
+    b.addPickup(0, -3.2, 5, 'armor');
+    b.addWp(-6, -3.3, 0);
+    b.addWp(6, -3.3, 0);
+
+    // Central ground-level labyrinth deck (Y = 0, z in [-26, 26])
+    addBox(b.blocks, 0, -0.6, 0, 28, 0.6, 52, 'floor');
+    for (const dir of [-1, 1] as const) {
+      addBox(b.blocks, -13.5, -1, dir * 35, 5, 1, 18, 'grate');
+      addBox(b.blocks, 13.5, -1, dir * 35, 5, 1, 18, 'grate');
+      b.addWp(-13.5, 0.5, dir * 35);
+      b.addWp(13.5, 0.5, dir * 35);
+      // Courtyard maze walls
+      addBox(b.blocks, -7, 0, dir * 16, 6, 2.8, 2.2, 'steel');
+      addBox(b.blocks, 7, 0, dir * 16, 6, 2.8, 2.2, 'steel');
+      addBox(b.blocks, 0, 0, dir * 7, 8, 2.8, 2.2, 'trim');
+      b.addWp(0, 0.5, dir * 20);
+      b.addWp(-10, 0.5, dir * 8);
+      b.addWp(10, 0.5, dir * 8);
+    }
+    b.addWp(0, 0.5, 0);
+
+    // Outer flank viaducts + elevated sniper platforms (Y = 4.8) + upper sky-bridge
+    for (const side of [-1, 1] as const) {
+      addBox(b.blocks, side * 23, -1, 0, 8, 1, 88, 'steel');
+      addBox(b.blocks, side * 23, 4.2, 0, 9, 0.6, 14, 'grate');
+      const platWp = b.addWp(side * 23, 5.3, 0);
+      for (const dir of [-1, 1] as const) {
+        const jpO = new THREE.Vector3(side * 23, 0.1, dir * 18);
+        const jpT = new THREE.Vector3(side * 23, 5.4, dir * 3);
+        b.addJumpPad(`jp_ctf_lab_${side}_${dir}`, jpO, jpT, 3.0, 2.0);
+        const jw = b.addWp(jpO.x, 0.5, jpO.z, true);
+        b.waypoints[jw].neighbors.push(platWp);
+        b.waypoints[jw].jumpPadTarget = platWp;
+        b.addWp(side * 23, 0.5, dir * 24);
+      }
+      b.addPickup(side * 23, 4.8, 0, 'velocity');
+    }
+    addBox(b.blocks, 0, 4.2, 0, 38, 0.6, 6, 'grate');
+    b.addProp('bridge_truss', 0, 4.8, 0, Math.PI / 2, 1.2, 1.0, 2.2);
+    b.addPickup(0, 4.8, 0, 'overcharge');
+    b.addWp(0, 5.3, 0);
   }
 
   // Mirrored pulsing vents on side lanes for live hazard pressure without sealing routes

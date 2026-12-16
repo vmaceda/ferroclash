@@ -328,6 +328,7 @@ export class GameWorld {
     this.redScore = 0;
     this.blueScore = 0;
     this.fragLimit = 25;
+    this.ctfLimit = this.settings.ctfLimit || 3;
     this.matchOver = false;
     this.winnerText = '';
     this.stageCleared = false;
@@ -870,20 +871,24 @@ export class GameWorld {
       const mutNote = this.activeMutator.id !== 'none' ? ` [${this.activeMutator.name}]` : '';
       this.showAnnouncement(`DEATHMATCH STAGE ${this.stage} — ${this.fragLimit} FRAGS${mutNote}`);
     } else if (this.mode === 'ctf') {
-      const redNames = ['RED-APEX', 'RED-FANG', 'RED-MAUL'];
-      const blueNames = ['BLUE-AEGIS', 'BLUE-BOLT'];
-      for (let i = 0; i < 3; i++) {
-        const sp = this.level.spawns.filter((s) => s.team === 'red')[i % 3];
+      const redNames = ['RED-APEX', 'RED-FANG', 'RED-MAUL', 'RED-CLAW', 'RED-VIPER', 'RED-BASTION'];
+      const blueNames = ['BLUE-AEGIS', 'BLUE-BOLT', 'BLUE-VANGUARD', 'BLUE-TALON', 'BLUE-WARDEN'];
+      const redSpawns = this.level.spawns.filter((s) => s.team === 'red');
+      const blueSpawns = this.level.spawns.filter((s) => s.team === 'blue');
+      for (let i = 0; i < 6; i++) {
+        const sp = redSpawns[i % redSpawns.length] ?? this.level.spawns[0];
+        const jitter = i >= redSpawns.length ? new THREE.Vector3(((i % 3) - 1) * 2.4, 0, Math.floor(i / 3) * 2.0) : new THREE.Vector3();
         const bot = new BotEntity(`red_${i}`, redNames[i], 'gladiator_red', 'red', true, this.scene);
         bot.maxHealth = Math.round(bot.maxHealth * this.activeMutator.enemyHpMult);
-        bot.spawnAt(sp.position, sp.yaw);
+        bot.spawnAt(sp.position.clone().add(jitter), sp.yaw);
         this.bots.push(bot);
       }
-      for (let i = 0; i < 2; i++) {
-        const sp = this.level.spawns.filter((s) => s.team === 'blue')[i % 2];
+      for (let i = 0; i < 5; i++) {
+        const sp = blueSpawns[i % blueSpawns.length] ?? this.level.spawns[0];
+        const jitter = i >= blueSpawns.length ? new THREE.Vector3(((i % 3) - 1) * 2.4, 0, Math.floor(i / 3) * 2.0) : new THREE.Vector3();
         const bot = new BotEntity(`blue_${i}`, blueNames[i], 'gladiator_blue', 'blue', true, this.scene);
         bot.maxHealth = Math.round(bot.maxHealth * this.activeMutator.enemyHpMult);
-        bot.spawnAt(sp.position, sp.yaw);
+        bot.spawnAt(sp.position.clone().add(jitter), sp.yaw);
         this.bots.push(bot);
       }
       const mutNote = this.activeMutator.id !== 'none' ? ` [${this.activeMutator.name}]` : '';
@@ -1621,7 +1626,13 @@ export class GameWorld {
                   ? this.player.pos
                   : this.bots.find((b) => b.alive && b.carryingFlag === 'red')?.pos ?? null)
               : (this.bots.find((b) => b.alive && b.carryingFlag === 'blue')?.pos ?? null);
-          const isDefender = bot.id.endsWith('_0');
+          const friendlyCarrier =
+            bot.team === 'blue'
+              ? (this.player.alive && this.player.carryingFlag === 'red'
+                  ? this.player.pos
+                  : this.bots.find((b) => b.alive && b.team === 'blue' && b.carryingFlag !== 'none')?.pos ?? null)
+              : (this.bots.find((b) => b.alive && b.team === 'red' && b.carryingFlag !== 'none')?.pos ?? null);
+          const isDefender = bot.id.endsWith('_0') || bot.id.endsWith('_1');
 
           if (bot.carryingFlag !== 'none') {
             // Scoring run: sprint straight home
@@ -1629,17 +1640,23 @@ export class GameWorld {
           } else if (ownDropped) {
             // Dropped friendly flag: everyone prioritizes recovering it
             objPos = ownDropped;
-          } else if (enemyCarrier && (isDefender || bot.pos.distanceTo(enemyCarrier) < 34)) {
+          } else if (enemyCarrier && (isDefender || bot.pos.distanceTo(enemyCarrier) < 42)) {
             // Aggressively intercept the enemy flag carrier!
             objPos = enemyCarrier;
           } else if (isDefender) {
-            // Dedicated Defender guards home flag & intercepts intruders approaching base
+            // Dedicated Defenders guard home flag & hunt intruders approaching base
             const threatNearBase = aiTargets.find(
-              (t) => t.alive && t.team !== bot.team && t.pos.distanceTo(ownBase) < 26
+              (t) => t.alive && t.team !== bot.team && t.pos.distanceTo(ownBase) < 32
             );
             objPos = threatNearBase ? threatNearBase.pos : ownBase;
+          } else if (friendlyCarrier) {
+            // Escort friendly carrier & clear interceptors around them
+            const threatNearCarrier = aiTargets.find(
+              (t) => t.alive && t.team !== bot.team && t.pos.distanceTo(friendlyCarrier) < 22
+            );
+            objPos = threatNearCarrier ? threatNearCarrier.pos : friendlyCarrier;
           } else {
-            // Flag Runner / Interceptor aggressively steals enemy flag
+            // Flag Runners aggressively steal enemy flag
             objPos = enemyDropped ?? enemyBase;
           }
         } else if (this.mode === 'deathmatch' && bot.alive && bot.health < bot.maxHealth * 0.55) {

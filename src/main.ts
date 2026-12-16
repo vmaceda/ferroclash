@@ -25,6 +25,7 @@ const settings: GameSettings = {
   mutatorPreference: 'auto',
   invertY: false,
   gamepadVibration: true,
+  ctfLimit: 3,
 };
 
 try {
@@ -142,6 +143,15 @@ menuOverlay.innerHTML = `
         <label style="cursor:pointer;"><input type="checkbox" id="chk-vib" ${settings.gamepadVibration ? 'checked' : ''} /> Enabled</label>
       </div>
       <div class="row">
+        <span>CTF CAPTURES</span>
+        <select id="sel-ctf-limit" class="btn" style="padding:6px 10px;font-size:0.78rem;">
+          <option value="3" selected>3 CAPTURES</option>
+          <option value="5">5 CAPTURES</option>
+          <option value="7">7 CAPTURES</option>
+          <option value="10">10 CAPTURES</option>
+        </select>
+      </div>
+      <div class="row">
         <span>DISPLAY MODE</span>
         <button class="btn" id="btn-fullscreen" style="padding:6px 12px;font-size:0.78rem;">FULLSCREEN: OFF</button>
       </div>
@@ -154,7 +164,7 @@ menuOverlay.innerHTML = `
 
     <button class="btn btn-primary" id="btn-launch">ENTER ARENA</button>
     <div class="menu-footer">
-      <span>LIVE 3D ARENA PREVIEW</span>
+      <span id="menu-gp-status">LIVE 3D ARENA PREVIEW</span>
       <span class="build-badge" id="menu-build-badge">${buildFullLabel}</span>
     </div>
   </div>
@@ -275,6 +285,8 @@ function syncSettingsUI(): void {
   (pauseOverlay.querySelector('#pause-inverty') as HTMLInputElement).checked = settings.invertY;
   (menuOverlay.querySelector('#chk-vib') as HTMLInputElement).checked = settings.gamepadVibration;
   (pauseOverlay.querySelector('#pause-vib') as HTMLInputElement).checked = settings.gamepadVibration;
+  const ctfSel = menuOverlay.querySelector('#sel-ctf-limit') as HTMLSelectElement | null;
+  if (ctfSel) ctfSel.value = String(settings.ctfLimit || 3);
   saveSettings();
 }
 
@@ -322,6 +334,12 @@ for (const vibChk of [menuOverlay.querySelector('#chk-vib'), pauseOverlay.queryS
     syncSettingsUI();
   });
 }
+
+menuOverlay.querySelector('#sel-ctf-limit')?.addEventListener('change', (e) => {
+  soundEngine.playUiClick();
+  settings.ctfLimit = parseInt((e.target as HTMLSelectElement).value, 10) || 3;
+  syncSettingsUI();
+});
 
 function wireSlider(selector: string, onChange: (val: number) => void): void {
   for (const el of [menuOverlay.querySelector(selector), pauseOverlay.querySelector(selector)]) {
@@ -660,6 +678,15 @@ function loop(now: number) {
   if (!inGame) {
     stageMusicPausedByOverlay = false;
     world.updateMenuShowcase(dt);
+    const gpStatusEl = menuOverlay.querySelector('#menu-gp-status');
+    if (gpStatusEl) {
+      const gpReady = world.input.isGamepadConnected();
+      const targetText = gpReady ? '🎮 GAMEPAD READY (D-PAD / A TO SELECT)' : 'LIVE 3D ARENA PREVIEW';
+      if (gpStatusEl.textContent !== targetText) {
+        gpStatusEl.textContent = targetText;
+        (gpStatusEl as HTMLElement).style.color = gpReady ? '#facc15' : '';
+      }
+    }
     handleGamepadMenus(dt);
     return;
   }
