@@ -24,6 +24,16 @@ export interface InputState {
   usingTouch: boolean;
 }
 
+export interface GamepadMenuInput {
+  up: boolean;
+  down: boolean;
+  left: boolean;
+  right: boolean;
+  confirm: boolean;
+  back: boolean;
+  pause: boolean;
+}
+
 export class InputManager {
   private keys = new Set<string>();
   private mouseButtons = new Set<number>();
@@ -43,6 +53,8 @@ export class InputManager {
 
   // Gamepad tracking
   private prevGamepadButtons: boolean[] = [];
+  private prevMenuButtons: boolean[] = [];
+  private menuNavCooldown = 0;
 
   // Mobile Touch state
   public touchMoveX = 0;
@@ -152,7 +164,8 @@ export class InputManager {
     this.wheelDelta += dir;
   }
 
-  rumble(durationMs = 80, weak = 0.4, strong = 0.6): void {
+  rumble(durationMs = 80, weak = 0.4, strong = 0.6, enabled = true): void {
+    if (!enabled) return;
     const pads = navigator.getGamepads?.();
     if (!pads) return;
     for (const pad of pads) {
@@ -167,6 +180,49 @@ export class InputManager {
           .catch(() => {});
       }
     }
+  }
+
+  pollMenu(dt: number): GamepadMenuInput {
+    const out: GamepadMenuInput = {
+      up: false,
+      down: false,
+      left: false,
+      right: false,
+      confirm: false,
+      back: false,
+      pause: false,
+    };
+    if (this.menuNavCooldown > 0) this.menuNavCooldown -= dt;
+    const pads = navigator.getGamepads?.();
+    if (!pads) return out;
+    for (const pad of pads) {
+      if (!pad) continue;
+      const btn = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
+      const justBtn = (idx: number) => btn(idx) && !this.prevMenuButtons[idx];
+
+      const lx = pad.axes[0] || 0;
+      const ly = pad.axes[1] || 0;
+      const navY = (btn(12) ? -1 : 0) + (btn(13) ? 1 : 0) + (Math.abs(ly) > 0.55 ? Math.sign(ly) : 0);
+      const navX = (btn(14) ? -1 : 0) + (btn(15) ? 1 : 0) + (Math.abs(lx) > 0.55 ? Math.sign(lx) : 0);
+
+      if ((navY !== 0 || navX !== 0) && this.menuNavCooldown <= 0) {
+        if (navY < 0) out.up = true;
+        if (navY > 0) out.down = true;
+        if (navX < 0) out.left = true;
+        if (navX > 0) out.right = true;
+        this.menuNavCooldown = 0.2;
+      } else if (navY === 0 && navX === 0) {
+        this.menuNavCooldown = 0;
+      }
+
+      if (justBtn(0)) out.confirm = true; // A
+      if (justBtn(1)) out.back = true;    // B
+      if (justBtn(9)) out.pause = true;   // Start / Menu
+
+      this.prevMenuButtons = pad.buttons.map((b) => Boolean(b?.pressed));
+      break;
+    }
+    return out;
   }
 
   poll(dt: number, settings: GameSettings): InputState {
@@ -211,7 +267,7 @@ export class InputManager {
     const quickSwitch = this.pendingQuickSwitch;
     this.pendingQuickSwitch = false;
 
-    const pausePressed = this.pendingPause;
+    let pausePressed = this.pendingPause;
     this.pendingPause = false;
 
     let usingGamepad = false;
@@ -244,6 +300,7 @@ export class InputManager {
         if (justBtn(3) || justBtn(5)) weaponDelta += 1; // Y or RB
         if (justBtn(14)) weaponDelta -= 1; // D-Pad Left
         if (justBtn(15)) weaponDelta += 1; // D-Pad Right
+        if (justBtn(9)) pausePressed = true; // Start / Menu button pauses game
 
         const rt = (pad.buttons[7]?.value ?? 0) > 0.35;
         const prevRt = this.prevGamepadButtons[7] ?? false;
@@ -263,9 +320,10 @@ export class InputManager {
       }
     }
 
-    // Mobile Touch merge
+    // Mobile Touch merge (automatically hidden when playing with a gamepad in AUTO mode)
     const showTouch =
-      settings.mobileControls === 'on' || (settings.mobileControls === 'auto' && this.isTouchDevice);
+      settings.mobileControls === 'on' ||
+      (settings.mobileControls === 'auto' && this.isTouchDevice && !usingGamepad);
     if (showTouch) {
       if (Math.abs(this.touchMoveX) > 0.05) moveX = this.touchMoveX;
       if (Math.abs(this.touchMoveZ) > 0.05) moveZ = this.touchMoveZ;

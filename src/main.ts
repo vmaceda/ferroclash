@@ -24,6 +24,7 @@ const settings: GameSettings = {
   musicVolume: 0.75,
   mutatorPreference: 'auto',
   invertY: false,
+  gamepadVibration: true,
 };
 
 try {
@@ -137,6 +138,10 @@ menuOverlay.innerHTML = `
         <label style="cursor:pointer;"><input type="checkbox" id="chk-inverty" ${settings.invertY ? 'checked' : ''} /> Inverted</label>
       </div>
       <div class="row">
+        <span>GAMEPAD VIBRATION</span>
+        <label style="cursor:pointer;"><input type="checkbox" id="chk-vib" ${settings.gamepadVibration ? 'checked' : ''} /> Enabled</label>
+      </div>
+      <div class="row">
         <span>DISPLAY MODE</span>
         <button class="btn" id="btn-fullscreen" style="padding:6px 12px;font-size:0.78rem;">FULLSCREEN: OFF</button>
       </div>
@@ -193,6 +198,10 @@ pauseOverlay.innerHTML = `
     <div class="row" style="margin-top:6px;">
       <span>INVERT Y AXIS</span>
       <label style="cursor:pointer;"><input type="checkbox" id="pause-inverty" ${settings.invertY ? 'checked' : ''} /> Inverted</label>
+    </div>
+    <div class="row" style="margin-top:6px;">
+      <span>GAMEPAD VIBRATION</span>
+      <label style="cursor:pointer;"><input type="checkbox" id="pause-vib" ${settings.gamepadVibration ? 'checked' : ''} /> Enabled</label>
     </div>
     <div class="row" style="margin-top:6px;">
       <span>DISPLAY MODE</span>
@@ -264,6 +273,8 @@ function syncSettingsUI(): void {
 
   (menuOverlay.querySelector('#chk-inverty') as HTMLInputElement).checked = settings.invertY;
   (pauseOverlay.querySelector('#pause-inverty') as HTMLInputElement).checked = settings.invertY;
+  (menuOverlay.querySelector('#chk-vib') as HTMLInputElement).checked = settings.gamepadVibration;
+  (pauseOverlay.querySelector('#pause-vib') as HTMLInputElement).checked = settings.gamepadVibration;
   saveSettings();
 }
 
@@ -300,6 +311,14 @@ for (const invChk of [menuOverlay.querySelector('#chk-inverty'), pauseOverlay.qu
   invChk?.addEventListener('change', (e) => {
     soundEngine.playUiClick();
     settings.invertY = (e.target as HTMLInputElement).checked;
+    syncSettingsUI();
+  });
+}
+
+for (const vibChk of [menuOverlay.querySelector('#chk-vib'), pauseOverlay.querySelector('#pause-vib')]) {
+  vibChk?.addEventListener('change', (e) => {
+    soundEngine.playUiClick();
+    settings.gamepadVibration = (e.target as HTMLInputElement).checked;
     syncSettingsUI();
   });
 }
@@ -534,6 +553,89 @@ document.addEventListener('visibilitychange', () => {
 world.initMenuShowcase(selectedMode, currentSeed);
 soundEngine.startMenuMusic(true);
 
+// Gamepad Menu Navigation Controller
+let activeGpOverlay: HTMLElement | null = null;
+let gpFocusIdx = 0;
+
+function handleGamepadMenus(dt: number): void {
+  const overlay = !inGame
+    ? menuOverlay
+    : world.matchOver
+      ? endOverlay
+      : world.stageCleared
+        ? augmentOverlay
+        : world.paused
+          ? pauseOverlay
+          : null;
+
+  if (!overlay || overlay.classList.contains('hidden')) {
+    if (activeGpOverlay) {
+      activeGpOverlay.querySelectorAll('.gp-focus').forEach((el) => el.classList.remove('gp-focus'));
+      activeGpOverlay = null;
+    }
+    return;
+  }
+
+  const nav = world.input.pollMenu(dt);
+  const items = Array.from(
+    overlay.querySelectorAll<HTMLElement>('button:not(.hidden):not([disabled]), select, input[type="range"], input[type="checkbox"]')
+  ).filter((el) => el.offsetParent !== null);
+
+  if (items.length === 0) return;
+
+  if (activeGpOverlay !== overlay) {
+    activeGpOverlay?.querySelectorAll('.gp-focus').forEach((el) => el.classList.remove('gp-focus'));
+    activeGpOverlay = overlay;
+    gpFocusIdx = 0;
+  }
+  gpFocusIdx = Math.max(0, Math.min(items.length - 1, gpFocusIdx));
+
+  if (nav.up) {
+    gpFocusIdx = (gpFocusIdx - 1 + items.length) % items.length;
+    soundEngine.playUiHover();
+  } else if (nav.down) {
+    gpFocusIdx = (gpFocusIdx + 1) % items.length;
+    soundEngine.playUiHover();
+  }
+
+  items.forEach((el, idx) => el.classList.toggle('gp-focus', idx === gpFocusIdx));
+  const cur = items[gpFocusIdx];
+  if (nav.up || nav.down) {
+    cur.scrollIntoView({ block: 'nearest' });
+  }
+
+  if (nav.left || nav.right) {
+    const dir = nav.right ? 1 : -1;
+    if (cur instanceof HTMLInputElement && cur.type === 'range') {
+      const step = parseFloat(cur.step || '1');
+      const min = parseFloat(cur.min || '0');
+      const max = parseFloat(cur.max || '100');
+      const next = Math.max(min, Math.min(max, parseFloat(cur.value) + dir * step));
+      cur.value = String(next);
+      cur.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (cur instanceof HTMLSelectElement) {
+      cur.selectedIndex = (cur.selectedIndex + dir + cur.options.length) % cur.options.length;
+      cur.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
+  if (nav.confirm) {
+    if (cur instanceof HTMLSelectElement) {
+      cur.selectedIndex = (cur.selectedIndex + 1) % cur.options.length;
+      cur.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (cur instanceof HTMLInputElement && cur.type === 'checkbox') {
+      cur.checked = !cur.checked;
+      cur.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+      cur.click();
+    }
+  }
+
+  if ((nav.back || nav.pause) && overlay === pauseOverlay) {
+    (pauseOverlay.querySelector('#btn-resume') as HTMLButtonElement | null)?.click();
+  }
+}
+
 // Main Loop
 let lastTime = performance.now();
 let stageMusicPausedByOverlay = false;
@@ -546,6 +648,7 @@ function loop(now: number) {
   if (!inGame) {
     stageMusicPausedByOverlay = false;
     world.updateMenuShowcase(dt);
+    handleGamepadMenus(dt);
     return;
   }
 
@@ -582,6 +685,8 @@ function loop(now: number) {
       .join('');
     world.input.exitPointerLock();
   }
+
+  handleGamepadMenus(dt);
 }
 
 requestAnimationFrame(loop);

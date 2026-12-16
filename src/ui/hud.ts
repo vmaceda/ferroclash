@@ -35,6 +35,11 @@ export class HUD {
   private weaponStrip: HTMLElement;
   private mobileOverlay: HTMLElement;
   private joyKnob: HTMLElement;
+  private lastHydraLoaded = -1;
+  private lastPopupsHtml = '';
+  private lastRadarHtml = '';
+  private lastKillFeedHtml = '';
+  private lastAnnouncement = '';
 
   constructor(parent: HTMLElement, private input: InputManager, onPause: () => void) {
     this.root = document.createElement('div');
@@ -270,10 +275,14 @@ export class HUD {
     }
     if (state.hydraChambered > 0) {
       this.hydraPips.classList.remove('hidden');
-      this.hydraPips.innerHTML = Array.from({ length: 6 }, (_, i) =>
-        `<span class="h-pip ${i < state.hydraChambered ? 'loaded' : ''}"></span>`
-      ).join('');
+      if (this.lastHydraLoaded !== state.hydraChambered) {
+        this.lastHydraLoaded = state.hydraChambered;
+        this.hydraPips.innerHTML = Array.from({ length: 6 }, (_, i) =>
+          `<span class="h-pip ${i < state.hydraChambered ? 'loaded' : ''}"></span>`
+        ).join('');
+      }
     } else {
+      this.lastHydraLoaded = 0;
       this.hydraPips.classList.add('hidden');
     }
 
@@ -287,13 +296,17 @@ export class HUD {
       this.targetBar.classList.add('hidden');
     }
 
-    // Floating damage numbers
-    this.popupsLayer.innerHTML = state.damagePopups
+    // Floating damage numbers (skip DOM write when unchanged)
+    const popHtml = state.damagePopups
       .map(
         (p) =>
           `<div class="dmg-popup ${p.crit ? 'crit' : ''}" style="left:${p.x.toFixed(1)}%;top:${p.y.toFixed(1)}%;color:${p.color}">${p.text}</div>`
       )
       .join('');
+    if (popHtml !== this.lastPopupsHtml) {
+      this.lastPopupsHtml = popHtml;
+      this.popupsLayer.innerHTML = popHtml;
+    }
 
     // FURY / STYLE Rank meter
     if (state.furyPoints >= 8 || state.furyRank) {
@@ -306,14 +319,18 @@ export class HUD {
       this.furyBox.classList.add('hidden');
     }
 
-    // Compact Tactical Radar
-    this.radarEl.innerHTML = state.radarBlips
+    // Compact Tactical Radar (skip DOM write when unchanged)
+    const radarHtml = state.radarBlips
       .map((b) => {
         const px = 50 + b.dx * 44;
         const py = 50 + b.dz * 44;
         return `<span class="r-blip ${b.kind}" style="left:${px.toFixed(1)}%;top:${py.toFixed(1)}%"></span>`;
       })
       .join('');
+    if (radarHtml !== this.lastRadarHtml) {
+      this.lastRadarHtml = radarHtml;
+      this.radarEl.innerHTML = radarHtml;
+    }
     this.hitmarker.className =
       'hitmarker' +
       (state.hitMarker === 3
@@ -353,10 +370,17 @@ export class HUD {
       this.bossBar.classList.add('hidden');
     }
 
-    this.announcement.textContent = state.announcement;
-    this.killFeed.innerHTML = state.killFeed
+    if (state.announcement !== this.lastAnnouncement) {
+      this.lastAnnouncement = state.announcement;
+      this.announcement.textContent = state.announcement;
+    }
+    const kfHtml = state.killFeed
       .map((k) => `<div class="kill-item"><b>${k.killer}</b> [${k.weapon}] <b>${k.victim}</b></div>`)
       .join('');
+    if (kfHtml !== this.lastKillFeedHtml) {
+      this.lastKillFeedHtml = kfHtml;
+      this.killFeed.innerHTML = kfHtml;
+    }
 
     const slots = this.weaponStrip.querySelectorAll('.w-slot');
     slots.forEach((el) => {

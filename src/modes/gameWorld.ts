@@ -260,6 +260,9 @@ export class GameWorld {
         if (dist < radius * 1.8) {
           this.player.fovKick = Math.max(this.player.fovKick, factor * (heavy ? 6.5 : 3.5));
         }
+        if (factor > 0.2) {
+          this.input.rumble(heavy ? 140 : 90, factor * 0.45, factor * (heavy ? 0.85 : 0.55), this.settings.gamepadVibration);
+        }
       }
     };
     this.viewmodel = new WeaponViewmodel(this.camera);
@@ -277,9 +280,9 @@ export class GameWorld {
 
   applyQuality(): void {
     const qMap: Record<QualityTier, { pr: number; bloom: boolean; bloomScale: number }> = {
-      low: { pr: 1.0, bloom: false, bloomScale: 0.5 },
-      medium: { pr: 1.5, bloom: true, bloomScale: 0.5 },
-      high: { pr: 2.0, bloom: true, bloomScale: 1.0 },
+      low: { pr: 1.0, bloom: false, bloomScale: 0.4 },
+      medium: { pr: 1.25, bloom: true, bloomScale: 0.4 },
+      high: { pr: 1.5, bloom: true, bloomScale: 0.5 },
     };
     const cfg = qMap[this.settings.quality];
     const pr = Math.min(window.devicePixelRatio || 1, cfg.pr);
@@ -873,6 +876,13 @@ export class GameWorld {
       const mutNote = this.activeMutator.id !== 'none' ? ` [${this.activeMutator.name}]` : '';
       this.showAnnouncement(`CTF STAGE ${this.stage} — ${this.ctfLimit} CAPTURES${mutNote}`);
     }
+
+    // Pre-compile WebGL shaders on stage load to prevent mid-combat freeze/hitch
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {
+      // Ignore compile failures on unready textures
+    }
   }
 
   private pickSafeBotSpawn(team: Team) {
@@ -1292,7 +1302,7 @@ export class GameWorld {
       if (isHeavy) p.fovKick = Math.max(p.fovKick, 3.2);
       soundEngine.playWeaponFire(wId, false);
       this.viewmodel.triggerFire(isHeavy);
-      if (input.usingGamepad) this.input.rumble(70, 0.3, 0.6);
+      if (input.usingGamepad) this.input.rumble(isHeavy ? 95 : 65, isHeavy ? 0.4 : 0.22, isHeavy ? 0.75 : 0.45, this.settings.gamepadVibration);
 
       if (wId === 'hydra') {
         this.projectiles.spawnProjectile('rocket', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(36), dmgMult, splashMult);
@@ -1341,6 +1351,7 @@ export class GameWorld {
       p.fireCooldown = def.altCooldown / rateMult;
       soundEngine.playWeaponFire(wId, true);
       this.viewmodel.triggerFire(true);
+      if (input.usingGamepad) this.input.rumble(105, 0.45, 0.8, this.settings.gamepadVibration);
 
       if (wId === 'shredder') {
         this.projectiles.spawnProjectile('canister', 'player', p.team, 'Shrapnel Canister', spawnPos, aimDir.clone().multiplyScalar(28).add(new THREE.Vector3(0, 4, 0)), dmgMult, splashMult);
@@ -1474,6 +1485,9 @@ export class GameWorld {
           height: this.player.height,
           applyDamage: (amt, kb, ownerId, wLabel, attackerPos) => {
             const died = this.player.takeDamage(amt, kb, attackerPos);
+            if (amt > 0) {
+              this.input.rumble(110, 0.5, 0.8, this.settings.gamepadVibration);
+            }
             if (died) {
               if (this.player.carryingFlag !== 'none') {
                 if (this.player.carryingFlag === 'red') this.redFlagDroppedPos = this.player.pos.clone();

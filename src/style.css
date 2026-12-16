@@ -812,3 +812,9 @@ select.btn option:checked {
   background: linear-gradient(90deg, #f59e0b, #ef4444);
   transition: width 0.08s linear;
 }
+
+.gp-focus {
+  outline: 2px solid #facc15 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.75) !important;
+}

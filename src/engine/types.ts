@@ -193,6 +193,7 @@ export interface GameSettings {
   musicVolume: number;
   mutatorPreference: MutatorPreference;
   invertY: boolean;
+  gamepadVibration: boolean;
 }
 
 export interface Augment {

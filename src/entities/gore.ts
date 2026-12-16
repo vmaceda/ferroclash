@@ -165,7 +165,7 @@ export class GoreSystem {
   private gibMats: THREE.MeshBasicMaterial[];
   private sparkMats = new Map<number, THREE.MeshBasicMaterial>();
   private decalMats = new Map<DecalKind, THREE.MeshBasicMaterial>();
-  private readonly maxParticles = 340;
+  private readonly maxParticles = 160;
   private decalMat = new THREE.MeshBasicMaterial({
     color: 0x6b0f0f,
     transparent: true,
@@ -743,21 +743,23 @@ export class GoreSystem {
           p.mesh.rotation.x += p.spin * dt;
           p.mesh.rotation.y += p.spin * dt;
         }
-        for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
-          const b = blocks[bIdx];
-          if (
-            p.mesh.position.x > b.minX &&
-            p.mesh.position.x < b.maxX &&
-            p.mesh.position.z > b.minZ &&
-            p.mesh.position.z < b.maxZ &&
-            p.mesh.position.y < b.maxY + 0.12 &&
-            p.mesh.position.y > b.minY
-          ) {
-            if (p.vel.y < 0) {
-              p.mesh.position.y = b.maxY + 0.12;
-              p.vel.y = -p.vel.y * 0.45;
-              p.vel.x *= 0.72;
-              p.vel.z *= 0.72;
+        if (Math.abs(p.vel.y) > 0.25 || Math.abs(p.vel.x) > 0.25 || Math.abs(p.vel.z) > 0.25) {
+          for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+            const b = blocks[bIdx];
+            if (
+              p.mesh.position.x > b.minX &&
+              p.mesh.position.x < b.maxX &&
+              p.mesh.position.z > b.minZ &&
+              p.mesh.position.z < b.maxZ &&
+              p.mesh.position.y < b.maxY + 0.12 &&
+              p.mesh.position.y > b.minY
+            ) {
+              if (p.vel.y < 0) {
+                p.mesh.position.y = b.maxY + 0.12;
+                p.vel.y = -p.vel.y * 0.45;
+                p.vel.x *= 0.72;
+                p.vel.z *= 0.72;
+              }
             }
           }
         }

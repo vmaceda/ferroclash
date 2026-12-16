@@ -172,6 +172,8 @@ export class BotEntity {
   public isStuck = false;
   private stuckTimer = 0;
   private lastCheckPos = new THREE.Vector3();
+  private losTimer = Math.random() * 0.1;
+  private cachedTargetId: string | null = null;
   private bossLight: THREE.PointLight | null = null;
   private tex: THREE.CanvasTexture;
   private animTimer = 0;
@@ -548,21 +550,36 @@ export class BotEntity {
       this.strafeTimer = 0.8 + Math.random() * 1.2;
     }
 
-    // Find nearest visible enemy target
+    // Staggered 10Hz LOS scan (reduces raycastBlocks calls by ~85% without hurting reaction)
     let bestTarget: { pos: THREE.Vector3; dist: number } | null = null;
     const eye = this.getHeadPos();
-
-    for (const t of targets) {
-      if (!t.alive || t.id === this.id) continue;
-      if (this.team !== 'none' && t.team === this.team) continue;
-      const d = eye.distanceTo(t.pos);
-      if (d > 48) continue;
-      const dir = t.pos.clone().sub(eye).normalize();
-      const hit = raycastBlocks(eye, dir, d, blocks);
-      if (!hit || hit.distance >= d - 0.8) {
-        if (!bestTarget || d < bestTarget.dist) {
+    this.losTimer -= dt;
+    if (this.losTimer <= 0) {
+      this.losTimer = 0.1;
+      let bestId: string | null = null;
+      let bestD = Infinity;
+      for (const t of targets) {
+        if (!t.alive || t.id === this.id) continue;
+        if (this.team !== 'none' && t.team === this.team) continue;
+        const d = eye.distanceTo(t.pos);
+        if (d > 48 || d >= bestD) continue;
+        const dir = t.pos.clone().sub(eye).normalize();
+        const hit = raycastBlocks(eye, dir, d, blocks);
+        if (!hit || hit.distance >= d - 0.8) {
+          bestD = d;
+          bestId = t.id;
           bestTarget = { pos: t.pos, dist: d };
         }
+      }
+      this.cachedTargetId = bestId;
+    } else if (this.cachedTargetId) {
+      const cached = targets.find((t) => t.id === this.cachedTargetId && t.alive);
+      if (cached) {
+        const d = eye.distanceTo(cached.pos);
+        if (d <= 52) bestTarget = { pos: cached.pos, dist: d };
+        else this.cachedTargetId = null;
+      } else {
+        this.cachedTargetId = null;
       }
     }
 
