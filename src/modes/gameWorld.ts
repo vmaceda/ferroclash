@@ -1299,15 +1299,15 @@ export class GameWorld {
           this.viewmodel.triggerChamberClick(p.hydraChambered);
         }
       }
-      if (input.altFireHeld && p.hydraChambered > 0) {
-        const minDot = Math.cos((12 * Math.PI) / 180);
+      if (input.altFireHeld) {
+        const minDot = Math.cos((18 * Math.PI) / 180);
         let bestBot: { id: string; name: string; dot: number } | null = null;
         for (const t of targets) {
           if (!t.alive || t.id === 'player') continue;
           if (p.team !== 'none' && t.team === p.team) continue;
           const toT = t.center.clone().sub(eye);
           const dist = toT.length();
-          if (dist > 75 || dist < 1.5) continue;
+          if (dist > 85 || dist < 1.2) continue;
           toT.divideScalar(dist);
           const dot = toT.dot(aimDir);
           if (dot >= minDot && (!bestBot || dot > bestBot.dot)) {
@@ -1321,17 +1321,17 @@ export class GameWorld {
         if (bestBot) {
           if (this.hydraLockTargetId === bestBot.id) {
             const wasLocked = this.hydraLockProgress >= 1.0;
-            this.hydraLockProgress = Math.min(1.0, this.hydraLockProgress + dt / 0.45);
+            this.hydraLockProgress = Math.min(1.0, this.hydraLockProgress + dt / 0.28);
             if (!wasLocked && this.hydraLockProgress >= 1.0) {
               soundEngine.playUiClick();
             }
           } else {
             this.hydraLockTargetId = bestBot.id;
             this.hydraLockName = bestBot.name;
-            this.hydraLockProgress = dt / 0.45;
+            this.hydraLockProgress = dt / 0.28;
           }
         } else {
-          this.hydraLockProgress = Math.max(0, this.hydraLockProgress - dt * 1.6);
+          this.hydraLockProgress = Math.max(0, this.hydraLockProgress - dt * 1.4);
           if (this.hydraLockProgress <= 0) {
             this.hydraLockTargetId = null;
             this.hydraLockName = null;
@@ -1686,7 +1686,10 @@ export class GameWorld {
         { id: 'player', pos: this.player.pos, team: this.player.team, alive: this.player.alive },
         ...this.bots.map((b) => ({ id: b.id, pos: b.pos, team: b.team, alive: b.alive })),
       ];
-      const botSkillMult = 1 + Math.max(0, this.stage - 1) * 0.12;
+      const botSkillMult =
+        this.mode === 'ctf'
+          ? 1.35 + Math.max(0, this.stage - 1) * 0.14
+          : 1 + Math.max(0, this.stage - 1) * 0.12;
 
       for (const bot of this.bots) {
         if (!bot.alive && bot.isBotPlayer && bot.respawnTimer <= 0) {
@@ -1739,11 +1742,19 @@ export class GameWorld {
             // Aggressively intercept the enemy flag carrier!
             objPos = enemyCarrier;
           } else if (isDefender) {
-            // Dedicated Defenders guard home flag & hunt intruders approaching base
+            // Dedicated Defenders actively patrol base perimeter & hunt intruders within 46m
             const threatNearBase = aiTargets.find(
-              (t) => t.alive && t.team !== bot.team && t.pos.distanceTo(ownBase) < 32
+              (t) => t.alive && t.team !== bot.team && t.pos.distanceTo(ownBase) < 46
             );
-            objPos = threatNearBase ? threatNearBase.pos : ownBase;
+            if (threatNearBase) {
+              objPos = threatNearBase.pos;
+            } else {
+              const phase = bot.id.endsWith('_0') ? 0 : Math.PI;
+              const sideSign = bot.team === 'red' ? 1 : -1;
+              objPos = ownBase.clone().add(
+                new THREE.Vector3(Math.sin(this.animTime * 0.9 + phase) * 10, 0, sideSign * 8)
+              );
+            }
           } else if (friendlyCarrier) {
             // Escort friendly carrier & clear interceptors around them
             const threatNearCarrier = aiTargets.find(
@@ -2170,10 +2181,10 @@ export class GameWorld {
         false
       );
     } else if (kind === 'gladiator_shotgun') {
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 4; i++) {
         const d = dir
           .clone()
-          .add(new THREE.Vector3((Math.random() - 0.5) * 0.14, (Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.14))
+          .add(new THREE.Vector3((Math.random() - 0.5) * 0.05, (Math.random() - 0.5) * 0.03, (Math.random() - 0.5) * 0.05))
           .normalize();
         this.projectiles.spawnProjectile(
           'shard',
@@ -2181,8 +2192,8 @@ export class GameWorld {
           shooter.team,
           'Flak Scatter',
           origin,
-          d.multiplyScalar(36),
-          0.6 * dmgScale,
+          d.multiplyScalar(40),
+          0.72 * dmgScale,
           1.0
         );
       }

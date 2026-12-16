@@ -758,7 +758,7 @@ export class ProjectileSystem {
           const desiredDir = ht.center.clone().sub(refPos);
           if (desiredDir.lengthSq() > 0.01) {
             desiredDir.normalize();
-            const turnRate = Math.min(1, dt * 6.5);
+            const turnRate = Math.min(1, dt * 10.5);
             if (p.spiral) {
               p.spiral.baseDir.lerp(desiredDir, turnRate).normalize();
               p.spiral.right.crossVectors(p.spiral.baseDir, new THREE.Vector3(0, 1, 0));

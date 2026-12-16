@@ -287,7 +287,7 @@ export class HUD {
     }
 
     // Target nameplate + HP bar under crosshair (or Hydra-6 Alt-Fire Lock-On indicator)
-    if (state.hydraLockName && state.hydraChambered > 0) {
+    if (state.hydraLockName && state.hydraLockProgress > 0) {
       const locked = state.hydraLockProgress >= 1.0;
       this.targetBar.classList.remove('hidden');
       this.targetName.textContent = locked

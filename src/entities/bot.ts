@@ -575,9 +575,10 @@ export class BotEntity {
       for (const t of targets) {
         if (!t.alive || t.id === this.id) continue;
         if (this.team !== 'none' && t.team === this.team) continue;
-        const d = eye.distanceTo(t.pos);
-        if (d > 48 || d >= bestD) continue;
-        const dir = t.pos.clone().sub(eye).normalize();
+        const chest = new THREE.Vector3(t.pos.x, t.pos.y + 1.0, t.pos.z);
+        const d = eye.distanceTo(chest);
+        if (d > 56 || d >= bestD) continue;
+        const dir = chest.sub(eye).normalize();
         const hit = raycastBlocks(eye, dir, d, blocks);
         if (!hit || hit.distance >= d - 0.8) {
           bestD = d;
@@ -590,7 +591,7 @@ export class BotEntity {
       const cached = targets.find((t) => t.id === this.cachedTargetId && t.alive);
       if (cached) {
         const d = eye.distanceTo(cached.pos);
-        if (d <= 52) bestTarget = { pos: cached.pos, dist: d };
+        if (d <= 60) bestTarget = { pos: cached.pos, dist: d };
         else this.cachedTargetId = null;
       } else {
         this.cachedTargetId = null;
@@ -608,7 +609,7 @@ export class BotEntity {
 
     const wishDir = new THREE.Vector3();
 
-    if (bestTarget && !objectivePos) {
+    if (bestTarget && (!objectivePos || (bestTarget.dist < 24 && this.carryingFlag === 'none'))) {
       const toTarget = bestTarget.pos.clone().sub(this.pos);
       toTarget.y = 0;
       const dist = toTarget.length();
@@ -733,8 +734,9 @@ export class BotEntity {
             onShoot(eye, aimDir, this, kind);
             this.fireCooldown = (0.94 * phaseSpeed) / skillMult;
           } else {
-            onShoot(eye, aimDir, this, 'gladiator_shotgun');
-            this.fireCooldown = ((this.isBotPlayer ? 0.85 : 1.1) * phaseSpeed) / skillMult;
+            const useBurst = this.isBotPlayer && (this.bastionShotCount++ % 2 === 1);
+            onShoot(eye, aimDir, this, useBurst ? 'trooper_burst' : 'gladiator_shotgun');
+            this.fireCooldown = ((this.isBotPlayer ? 0.48 : 1.1) * phaseSpeed) / skillMult;
           }
         }
       }
