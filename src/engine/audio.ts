@@ -171,6 +171,8 @@ class SoundEngine {
   private duckCount = 0;
   private sfxPreloadStarted = false;
   private travelVoices = new Map<number, TravelVoice>();
+  private lastSpatialAt = new Map<string, number>();
+  private activeSpatialVoices = 0;
   private sfxVol = 0.42;
   private musicVol = 0.75;
   private musicTimer: number | null = null;
@@ -187,15 +189,23 @@ class SoundEngine {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
+      const compressor = this.ctx.createDynamicsCompressor();
+      compressor.threshold.value = -14;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.12;
+      compressor.connect(this.ctx.destination);
+
       this.sfxGain = this.ctx.createGain();
       this.sfxGain.gain.value = this.sfxVol;
-      this.sfxGain.connect(this.ctx.destination);
+      this.sfxGain.connect(compressor);
       this.announcerGain = this.ctx.createGain();
       this.announcerGain.gain.value = 1.0;
-      this.announcerGain.connect(this.ctx.destination);
+      this.announcerGain.connect(compressor);
       this.musicGain = this.ctx.createGain();
       this.musicGain.gain.value = this.musicVol;
-      this.musicGain.connect(this.ctx.destination);
+      this.musicGain.connect(compressor);
       this.createNoiseBuffer();
       this.preloadSfx();
       this.loadMusicBuffer('./audio/menu_theme.mp3?v=20261210_1');
@@ -485,13 +495,19 @@ class SoundEngine {
 
   private playBufferAt(key: SfxKey, pos: THREE.Vector3, gainVal = 0.85, playbackRate = 1.0): boolean {
     if (!this.ctx || !this.sfxGain || this.sfxVol <= 0.01) return false;
+    if (this.activeSpatialVoices >= 18) return false;
+    const nowMs = performance.now();
+    const lastMs = this.lastSpatialAt.get(key) ?? 0;
+    if (nowMs - lastMs < 45) return false;
+    this.lastSpatialAt.set(key, nowMs);
+
     const buf = this.sfxBuffers.get(key);
     if (!buf) return false;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = playbackRate;
     const panner = this.ctx.createPanner();
-    panner.panningModel = 'HRTF';
+    panner.panningModel = 'equalpower';
     panner.distanceModel = 'inverse';
     panner.refDistance = 5;
     panner.maxDistance = 75;
@@ -504,6 +520,17 @@ class SoundEngine {
     src.connect(panner);
     panner.connect(gain);
     gain.connect(this.sfxGain);
+    this.activeSpatialVoices++;
+    src.onended = () => {
+      this.activeSpatialVoices = Math.max(0, this.activeSpatialVoices - 1);
+      try {
+        src.disconnect();
+        panner.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     src.start();
     return true;
   }
@@ -597,7 +624,7 @@ class SoundEngine {
         src.buffer = buf;
         src.loop = true;
         const panner = this.ctx.createPanner();
-        panner.panningModel = 'HRTF';
+        panner.panningModel = 'equalpower';
         panner.distanceModel = 'inverse';
         panner.refDistance = 4;
         panner.maxDistance = 55;

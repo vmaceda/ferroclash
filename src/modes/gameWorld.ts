@@ -1425,7 +1425,8 @@ export class GameWorld {
           this.projectiles.spawnProjectile('shard', 'player', p.team, def.name, spawnPos, d.multiplyScalar(42), dmgMult, splashMult);
         }
       } else if (wId === 'prism') {
-        const res = this.projectiles.fireHitscan(eye, aimDir, 90, 0x00e5ff, 44 * dmgMult, 12, false, 'player', p.team, def.name, this.level.blocks, targets, true);
+        const nozzlePos = this.viewmodel.getMuzzleWorldPos();
+        const res = this.projectiles.fireHitscan(eye, aimDir, 90, 0x00e5ff, 44 * dmgMult, 12, false, 'player', p.team, def.name, this.level.blocks, targets, true, nozzlePos);
         if (res.hitEnemy) {
           this.hitMarkerKind = res.killedEnemy ? 2 : res.headshot ? 3 : 1;
           this.hitMarkerTimer = 0.16;
@@ -1436,7 +1437,8 @@ export class GameWorld {
       } else if (wId === 'sludge') {
         this.projectiles.spawnProjectile('sludge', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(25).add(new THREE.Vector3(0, 3, 0)), dmgMult, splashMult);
       } else if (wId === 'railgun') {
-        const res = this.projectiles.fireHitscan(eye, aimDir, 150, 0xa855f7, 95 * dmgMult, 16, true, 'player', p.team, def.name, this.level.blocks, targets, false);
+        const nozzlePos = p.zoomed ? eye.clone().addScaledVector(aimDir, 0.65) : this.viewmodel.getMuzzleWorldPos();
+        const res = this.projectiles.fireHitscan(eye, aimDir, 150, 0xa855f7, 95 * dmgMult, 16, true, 'player', p.team, def.name, this.level.blocks, targets, false, nozzlePos);
         if (res.hitEnemy) {
           this.hitMarkerKind = res.killedEnemy ? 2 : res.headshot ? 3 : 1;
           this.hitMarkerTimer = 0.2;
@@ -1469,7 +1471,10 @@ export class GameWorld {
       if (wId === 'shredder') {
         this.projectiles.spawnProjectile('canister', 'player', p.team, 'Shrapnel Canister', spawnPos, aimDir.clone().multiplyScalar(28).add(new THREE.Vector3(0, 4, 0)), dmgMult, splashMult);
       } else if (wId === 'prism') {
-        this.projectiles.spawnProjectile('prism_orb', 'player', p.team, 'Resonance Orb', spawnPos, aimDir.clone().multiplyScalar(15), dmgMult, splashMult);
+        const nozzlePos = this.viewmodel.getMuzzleWorldPos();
+        const aimPoint = eye.clone().addScaledVector(aimDir, 45);
+        const orbDir = aimPoint.sub(nozzlePos).normalize();
+        this.projectiles.spawnProjectile('prism_orb', 'player', p.team, 'Resonance Orb', nozzlePos, orbDir.multiplyScalar(15), dmgMult, splashMult);
       } else if (wId === 'cleaver') {
         this.projectiles.spawnProjectile('cleaver_exp', 'player', p.team, 'Explosive Cleaver', spawnPos, aimDir.clone().multiplyScalar(32), dmgMult, splashMult);
       } else if (wId === 'sludge') {

@@ -396,11 +396,13 @@ export class ProjectileSystem {
     weaponLabel: string,
     blocks: AABB[],
     targets: DamageableTarget[],
-    canTriggerPrismOrb: boolean
+    canTriggerPrismOrb: boolean,
+    visualOrigin?: THREE.Vector3
   ): { hitEnemy: boolean; killedEnemy: boolean; headshot: boolean } {
     const wallHit = raycastBlocks(origin, dir, maxDist, blocks);
     const hitDist = wallHit ? wallHit.distance : maxDist;
     const endPoint = origin.clone().addScaledVector(dir, hitDist);
+    const beamStart = visualOrigin ?? origin;
 
     // Check Prism Resonance Orb combo!
     if (canTriggerPrismOrb) {
@@ -412,7 +414,7 @@ export class ProjectileSystem {
         if (proj > 0 && proj < hitDist) {
           const closest = origin.clone().addScaledVector(dir, proj);
           if (closest.distanceTo(pr.pos) < pr.radius + 0.55) {
-            this.spawnBeam(origin, pr.pos, 0x00ffff, 0.14, true);
+            this.spawnBeam(beamStart, pr.pos, 0x00ffff, 0.14, true);
             soundEngine.playResonanceCombo(pr.pos);
             this.detonateExplosion(pr.pos, 11.5, 165, ownerId, ownerTeam, 'RESONANCE COMBO', 0x00ffff, targets);
             this.removeProjectile(i);
@@ -422,7 +424,7 @@ export class ProjectileSystem {
       }
     }
 
-    this.spawnBeam(origin, endPoint, color, pierce ? 0.11 : 0.07, true);
+    this.spawnBeam(beamStart, endPoint, color, pierce ? 0.11 : 0.07, true);
     if (pierce && hitDist > 4) {
       for (const frac of [0.15, 0.32, 0.5, 0.68, 0.85]) {
         const ringPos = origin.clone().addScaledVector(dir, hitDist * frac);

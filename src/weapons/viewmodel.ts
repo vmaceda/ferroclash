@@ -239,6 +239,13 @@ export class WeaponViewmodel {
     this.pitchKickVel += 0.7;
   }
 
+  getMuzzleWorldPos(): THREE.Vector3 {
+    this.group.updateWorldMatrix(true, true);
+    const out = new THREE.Vector3();
+    this.flashMesh.getWorldPosition(out);
+    return out;
+  }
+
   triggerFire(heavy = false): void {
     this.recoil = heavy ? 1.0 : 0.65;
     this.mechPulse = 1.0;
