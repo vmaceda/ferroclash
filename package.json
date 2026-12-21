@@ -13,6 +13,7 @@
     "build:mobile": "npm run build && npx cap sync"
   },
   "dependencies": {
+    "peerjs": "^1.5.5",
     "three": "^0.170.0"
   },
   "devDependencies": {

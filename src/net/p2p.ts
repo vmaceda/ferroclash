@@ -1,3 +1,4 @@
+import Peer, { DataConnection } from 'peerjs';
 import { GameModeType, Team, WeaponId } from '../engine/types';
 
 export interface SignalPayload {
@@ -206,9 +207,10 @@ interface PeerConnSlot {
   id: string;
   name: string;
   team: Team;
-  pc: RTCPeerConnection;
+  pc: RTCPeerConnection | null;
   eventsCh: RTCDataChannel | null;
   stateCh: RTCDataChannel | null;
+  peerConn?: DataConnection;
   connected: boolean;
 }
 
@@ -217,7 +219,9 @@ export class P2PNetwork {
   public localId = 'host';
   public localName = 'OPERATOR';
   public localTeam: Team = 'blue';
+  public roomCode = '';
 
+  private peerJs: Peer | null = null;
   private peers = new Map<string, PeerConnSlot>();
   private pendingHostSlot: PeerConnSlot | null = null;
   private guestSlot: PeerConnSlot | null = null;
@@ -272,6 +276,145 @@ export class P2PNetwork {
 
   public lastIceStats: IceStats = { host: 0, srflx: 0, relay: 0 };
 
+  public async hostRoom(hostName: string, turn?: TurnConfig | null): Promise<string> {
+    this.disconnect();
+    this.role = 'host';
+    this.localId = 'host';
+    this.localName = hostName.trim() || 'HOST';
+    this.localTeam = 'blue';
+
+    const code = String(1000 + Math.floor(Math.random() * 9000));
+    const peerId = `ferroclash-${code}`;
+    const peer = new Peer(peerId, { config: buildRtcConfig(turn) });
+    this.peerJs = peer;
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('PeerJS signaling timeout')), 8000);
+      peer.once('open', () => {
+        window.clearTimeout(timer);
+        resolve();
+      });
+      peer.once('error', (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    this.roomCode = code;
+    peer.on('connection', (conn) => {
+      const id = `peer_${this.nextGuestIdx++}`;
+      const defaultTeam: Team = this.peers.size % 2 === 0 ? 'red' : 'blue';
+      const slot: PeerConnSlot = {
+        id,
+        name: `GUEST-${this.nextGuestIdx - 1}`,
+        team: defaultTeam,
+        pc: null,
+        eventsCh: null,
+        stateCh: null,
+        peerConn: conn,
+        connected: false,
+      };
+      this.peers.set(id, slot);
+      this.wirePeerJsConn(slot, conn);
+    });
+    peer.on('error', (err) => {
+      this.onDisconnected?.(err.message || 'PeerJS host error');
+    });
+
+    this.onPeersChanged?.(this.getPeers());
+    return code;
+  }
+
+  public async joinRoom(rawCode: string, guestName: string, turn?: TurnConfig | null): Promise<void> {
+    this.disconnect();
+    this.role = 'guest';
+    this.localId = 'guest';
+    this.localName = guestName.trim() || 'GUEST';
+
+    const cleanCode = rawCode.trim().toUpperCase().replace(/^FERROCLASH-/, '').replace(/^FC-/, '');
+    if (!cleanCode) throw new Error('Enter a valid room code (e.g. 4821).');
+    this.roomCode = cleanCode;
+
+    const peer = new Peer({ config: buildRtcConfig(turn) });
+    this.peerJs = peer;
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('PeerJS signaling timeout')), 8000);
+      peer.once('open', () => {
+        window.clearTimeout(timer);
+        resolve();
+      });
+      peer.once('error', (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    const conn = peer.connect(`ferroclash-${cleanCode}`, { reliable: true });
+    const slot: PeerConnSlot = {
+      id: 'host',
+      name: 'HOST',
+      team: 'blue',
+      pc: null,
+      eventsCh: null,
+      stateCh: null,
+      peerConn: conn,
+      connected: false,
+    };
+    this.guestSlot = slot;
+    this.wirePeerJsConn(slot, conn);
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error(`Could not connect to Room ${cleanCode} (check code or add TURN relay)`)), 9000);
+      conn.once('open', () => {
+        window.clearTimeout(timer);
+        resolve();
+      });
+      conn.once('error', (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
+
+  private wirePeerJsConn(slot: PeerConnSlot, conn: DataConnection): void {
+    conn.on('open', () => {
+      slot.connected = true;
+      if (this.role === 'guest') {
+        this.sendToHost({ type: 'hello', name: this.localName }, true);
+        this.onConnected?.();
+      } else if (this.role === 'host') {
+        this.broadcastRoster();
+      }
+      this.onPeersChanged?.(this.getPeers());
+    });
+    conn.on('data', (raw) => {
+      try {
+        const msg = (typeof raw === 'string' ? JSON.parse(raw) : raw) as NetMessage;
+        if (msg.type === 'hello' && this.role === 'host') {
+          slot.name = msg.name || slot.name;
+          this.broadcastRoster();
+          this.onPeersChanged?.(this.getPeers());
+          return;
+        }
+        this.onMessage?.(slot.id, msg);
+      } catch {
+        // ignore malformed packets
+      }
+    });
+    conn.on('close', () => {
+      slot.connected = false;
+      if (this.role === 'host') {
+        this.peers.delete(slot.id);
+        this.broadcastRoster();
+        this.onPeersChanged?.(this.getPeers());
+      } else {
+        this.onPeersChanged?.(this.getPeers());
+        this.onDisconnected?.('Host closed the room');
+      }
+    });
+  }
+
   public async createHostInvite(hostName: string, turn?: TurnConfig | null): Promise<string> {
     this.role = 'host';
     this.localId = 'host';
@@ -280,7 +423,7 @@ export class P2PNetwork {
 
     if (this.pendingHostSlot) {
       try {
-        this.pendingHostSlot.pc.close();
+        this.pendingHostSlot.pc?.close();
       } catch {
         // ignore
       }
@@ -326,6 +469,7 @@ export class P2PNetwork {
     }
     const slot = this.pendingHostSlot;
     slot.name = decoded.n || slot.name;
+    if (!slot.pc) throw new Error('No active peer connection.');
     await slot.pc.setRemoteDescription({ type: 'answer', sdp: decoded.s });
     this.peers.set(slot.id, slot);
     this.pendingHostSlot = null;
@@ -396,7 +540,9 @@ export class P2PNetwork {
   private wireHostSlot(slot: PeerConnSlot, eventsCh: RTCDataChannel, stateCh: RTCDataChannel): void {
     this.wireChannel(slot, eventsCh, true);
     this.wireChannel(slot, stateCh, false);
+    if (!slot.pc) return;
     slot.pc.onconnectionstatechange = () => {
+      if (!slot.pc) return;
       if (slot.pc.connectionState === 'disconnected' || slot.pc.connectionState === 'failed' || slot.pc.connectionState === 'closed') {
         slot.connected = false;
         this.peers.delete(slot.id);
@@ -440,50 +586,59 @@ export class P2PNetwork {
     this.broadcast({ type: 'roster', peers: this.getPeers() }, true);
   }
 
-  public sendToPeer(peerId: string, msg: NetMessage, reliable = false): void {
-    const slot = this.peers.get(peerId);
-    if (!slot) return;
+  private sendSlotRaw(slot: PeerConnSlot, raw: string, reliable: boolean): void {
+    if (slot.peerConn) {
+      if (slot.peerConn.open) {
+        try {
+          slot.peerConn.send(raw);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
     const ch = reliable ? slot.eventsCh : slot.stateCh ?? slot.eventsCh;
     if (ch && ch.readyState === 'open') {
       try {
-        ch.send(JSON.stringify(msg));
+        ch.send(raw);
       } catch {
         // ignore transient send errors
       }
     }
   }
 
+  public sendToPeer(peerId: string, msg: NetMessage, reliable = false): void {
+    const slot = this.peers.get(peerId);
+    if (!slot) return;
+    this.sendSlotRaw(slot, JSON.stringify(msg), reliable);
+  }
+
   public broadcast(msg: NetMessage, reliable = false): void {
     if (this.role !== 'host') return;
     const raw = JSON.stringify(msg);
     for (const slot of this.peers.values()) {
-      const ch = reliable ? slot.eventsCh : slot.stateCh ?? slot.eventsCh;
-      if (ch && ch.readyState === 'open') {
-        try {
-          ch.send(raw);
-        } catch {
-          // ignore
-        }
-      }
+      this.sendSlotRaw(slot, raw, reliable);
     }
   }
 
   public sendToHost(msg: NetMessage, reliable = false): void {
     if (this.role !== 'guest' || !this.guestSlot) return;
-    const ch = reliable ? this.guestSlot.eventsCh : this.guestSlot.stateCh ?? this.guestSlot.eventsCh;
-    if (ch && ch.readyState === 'open') {
-      try {
-        ch.send(JSON.stringify(msg));
-      } catch {
-        // ignore
-      }
-    }
+    this.sendSlotRaw(this.guestSlot, JSON.stringify(msg), reliable);
   }
 
   public disconnect(): void {
+    if (this.peerJs) {
+      try {
+        this.peerJs.destroy();
+      } catch {
+        // ignore
+      }
+      this.peerJs = null;
+    }
+    this.roomCode = '';
     if (this.pendingHostSlot) {
       try {
-        this.pendingHostSlot.pc.close();
+        this.pendingHostSlot.pc?.close();
       } catch {
         // ignore
       }
@@ -491,7 +646,8 @@ export class P2PNetwork {
     }
     for (const slot of this.peers.values()) {
       try {
-        slot.pc.close();
+        slot.peerConn?.close();
+        slot.pc?.close();
       } catch {
         // ignore
       }
@@ -499,7 +655,8 @@ export class P2PNetwork {
     this.peers.clear();
     if (this.guestSlot) {
       try {
-        this.guestSlot.pc.close();
+        this.guestSlot.peerConn?.close();
+        this.guestSlot.pc?.close();
       } catch {
         // ignore
       }

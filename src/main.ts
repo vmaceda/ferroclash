@@ -190,35 +190,46 @@ mpOverlay.innerHTML = `
     </div>
 
     <div id="mp-host-pane">
-      <div style="font-size:0.78rem;color:#94a3b8;margin-bottom:6px;">
-        1. Click <b>CREATE INVITE</b> &amp; send the code/link to a friend (no server needed).<br/>
-        2. Paste their Answer code below &amp; click <b>CONNECT GUEST</b> (up to 3 guests).
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+        <button class="btn btn-primary" id="mp-open-room" style="flex:1;">OPEN 4-DIGIT ROOM</button>
+        <div id="mp-room-out" style="background:#0a0f1a;border:1px solid #38bdf8;color:#38bdf8;padding:6px 14px;border-radius:4px;font-weight:800;letter-spacing:0.15em;min-width:110px;text-align:center;">----</div>
+        <button class="btn" id="mp-copy-room-link">COPY LINK</button>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:6px;">
-        <button class="btn" id="mp-create-invite">CREATE INVITE</button>
-        <button class="btn" id="mp-copy-offer">COPY CODE</button>
-        <button class="btn" id="mp-copy-link">COPY LINK</button>
-      </div>
-      <textarea id="mp-offer-out" readonly rows="2" placeholder="Host invite code will appear here..." style="width:100%;background:#0a0f1a;color:#38bdf8;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
-      <div style="display:flex;gap:8px;margin-bottom:8px;">
-        <input type="text" id="mp-answer-in" placeholder="Paste Guest Answer code (FC1:...) here" style="flex:1;background:#0a0f1a;color:#f8fafc;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.75rem;" />
-        <button class="btn" id="mp-accept-answer">CONNECT GUEST</button>
-      </div>
-      <div id="mp-roster" style="background:#0a0f1a;border:1px solid #1e293b;border-radius:4px;padding:8px;margin-bottom:10px;font-size:0.8rem;">No guests connected yet.</div>
+      <details style="margin:6px 0;font-size:0.75rem;color:#94a3b8;">
+        <summary style="cursor:pointer;color:#cbd5e1;">Manual Offer/Answer (Offline / No Signaling Broker)</summary>
+        <div style="margin-top:6px;">
+          <div style="display:flex;gap:8px;margin-bottom:6px;">
+            <button class="btn" id="mp-create-invite">CREATE INVITE</button>
+            <button class="btn" id="mp-copy-offer">COPY CODE</button>
+            <button class="btn" id="mp-copy-link">COPY LINK</button>
+          </div>
+          <textarea id="mp-offer-out" readonly rows="2" placeholder="Host invite code will appear here..." style="width:100%;background:#0a0f1a;color:#38bdf8;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
+          <div style="display:flex;gap:8px;margin-bottom:4px;">
+            <input type="text" id="mp-answer-in" placeholder="Paste Guest Answer code (FC1:...) here" style="flex:1;background:#0a0f1a;color:#f8fafc;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.75rem;" />
+            <button class="btn" id="mp-accept-answer">CONNECT GUEST</button>
+          </div>
+        </div>
+      </details>
+      <div id="mp-roster" style="background:#0a0f1a;border:1px solid #1e293b;border-radius:4px;padding:8px;margin:8px 0 10px;font-size:0.8rem;">No guests connected yet.</div>
       <button class="btn btn-primary" id="mp-launch" style="width:100%;">LAUNCH P2P MATCH (${selectedMode.toUpperCase()})</button>
     </div>
 
     <div id="mp-join-pane" class="hidden">
-      <div style="font-size:0.78rem;color:#94a3b8;margin-bottom:6px;">
-        1. Paste the Host's Invite code (or open their invite link).<br/>
-        2. Click <b>GENERATE ANSWER</b>, copy it, and send it back to the Host.
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+        <input type="text" id="mp-room-in" maxlength="16" placeholder="Room code (e.g. 4821)" style="flex:1;background:#0a0f1a;color:#f8fafc;border:1px solid #38bdf8;border-radius:4px;padding:8px 10px;font-size:0.9rem;letter-spacing:0.12em;text-transform:uppercase;" />
+        <button class="btn btn-primary" id="mp-join-room">JOIN ROOM</button>
       </div>
-      <textarea id="mp-offer-in" rows="2" placeholder="Paste Host Offer code (FC1:...) here" style="width:100%;background:#0a0f1a;color:#f8fafc;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
-      <div style="display:flex;gap:8px;margin-bottom:8px;">
-        <button class="btn btn-primary" id="mp-gen-answer" style="flex:1;">GENERATE ANSWER</button>
-        <button class="btn" id="mp-copy-answer">COPY ANSWER</button>
-      </div>
-      <textarea id="mp-answer-out" readonly rows="2" placeholder="Your Answer code will appear here..." style="width:100%;background:#0a0f1a;color:#facc15;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
+      <details style="margin:6px 0;font-size:0.75rem;color:#94a3b8;">
+        <summary style="cursor:pointer;color:#cbd5e1;">Manual Offer/Answer (Offline / No Signaling Broker)</summary>
+        <div style="margin-top:6px;">
+          <textarea id="mp-offer-in" rows="2" placeholder="Paste Host Offer code (FC1:...) here" style="width:100%;background:#0a0f1a;color:#f8fafc;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
+          <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <button class="btn btn-primary" id="mp-gen-answer" style="flex:1;">GENERATE ANSWER</button>
+            <button class="btn" id="mp-copy-answer">COPY ANSWER</button>
+          </div>
+          <textarea id="mp-answer-out" readonly rows="2" placeholder="Your Answer code will appear here..." style="width:100%;background:#0a0f1a;color:#facc15;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
+        </div>
+      </details>
     </div>
 
     <details style="margin:6px 0;font-size:0.75rem;color:#94a3b8;">
@@ -681,6 +692,47 @@ mpLaunchBtn.addEventListener('click', () => {
   hud.setVisible(true);
   world.input.requestPointerLock();
 });
+
+mpOverlay.querySelector('#mp-open-room')!.addEventListener('click', async () => {
+  soundEngine.playUiClick();
+  mpStatus.textContent = 'Opening browser room on PeerJS cloud...';
+  try {
+    const code = await world.net.hostRoom(mpNameInput.value, readTurnConfig());
+    (mpOverlay.querySelector('#mp-room-out') as HTMLElement).textContent = code;
+    mpStatus.textContent = `Room ${code} open! Friends can join with code ${code}.`;
+  } catch (err) {
+    mpStatus.textContent = `Error: ${(err as Error).message}`;
+  }
+});
+
+mpOverlay.querySelector('#mp-copy-room-link')!.addEventListener('click', () => {
+  if (world.net.roomCode) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('room', world.net.roomCode);
+    navigator.clipboard?.writeText(url.toString()).catch(() => {});
+    mpStatus.textContent = `Room ${world.net.roomCode} invite link copied!`;
+  }
+});
+
+mpOverlay.querySelector('#mp-join-room')!.addEventListener('click', async () => {
+  soundEngine.playUiClick();
+  const code = (mpOverlay.querySelector('#mp-room-in') as HTMLInputElement).value;
+  mpStatus.textContent = `Connecting to Room ${code.trim()}...`;
+  try {
+    await world.net.joinRoom(code, mpNameInput.value, readTurnConfig());
+    mpStatus.textContent = 'CONNECTED TO HOST! Waiting for Host to launch match...';
+  } catch (err) {
+    mpStatus.textContent = `Error: ${(err as Error).message}`;
+  }
+});
+
+const urlRoomParam = new URLSearchParams(window.location.search).get('room');
+if (urlRoomParam) {
+  (mpOverlay.querySelector('#mp-room-in') as HTMLInputElement).value = urlRoomParam;
+  mpTabJoin.click();
+  menuOverlay.classList.add('hidden');
+  mpOverlay.classList.remove('hidden');
+}
 
 const urlJoinParam = new URLSearchParams(window.location.search).get('join');
 if (urlJoinParam) {
