@@ -635,9 +635,11 @@ mpOverlay.querySelector('#mp-copy-answer')!.addEventListener('click', () => {
 });
 
 mpLaunchBtn.addEventListener('click', () => {
-  if (!world.net.isHost() || world.net.getPeers().filter((p) => p.connected).length < 2) {
-    mpStatus.textContent = 'Connect at least 1 guest before launching P2P match.';
-    return;
+  if (world.net.role !== 'host') {
+    world.net.role = 'host';
+    world.net.localId = 'host';
+    world.net.localName = mpNameInput.value.trim() || 'HOST';
+    world.net.localTeam = selectedMode === 'ctf' ? 'blue' : selectedMode === 'gauntlet' ? 'blue' : 'none';
   }
   settings.quality = (menuOverlay.querySelector('#sel-quality') as HTMLSelectElement).value as GameSettings['quality'];
   settings.mobileControls = (menuOverlay.querySelector('#sel-touch') as HTMLSelectElement).value as GameSettings['mobileControls'];

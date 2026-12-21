@@ -113,10 +113,10 @@ export async function encodeSignal(payload: SignalPayload): Promise<string> {
   if (typeof CompressionStream !== 'undefined') {
     try {
       const cs = new CompressionStream('deflate-raw');
+      const outPromise = new Response(cs.readable).arrayBuffer();
       const writer = cs.writable.getWriter();
-      await writer.write(jsonBytes);
-      await writer.close();
-      const compressed = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+      void writer.write(jsonBytes).then(() => writer.close());
+      const compressed = new Uint8Array(await outPromise);
       return 'FC1:' + toBase64Url(compressed);
     } catch {
       // Fall through to uncompressed
@@ -130,10 +130,10 @@ export async function decodeSignal(raw: string): Promise<SignalPayload> {
   if (trimmed.startsWith('FC1:') && typeof DecompressionStream !== 'undefined') {
     const bytes = fromBase64Url(trimmed.slice(4));
     const ds = new DecompressionStream('deflate-raw');
+    const outPromise = new Response(ds.readable).arrayBuffer();
     const writer = ds.writable.getWriter();
-    await writer.write(bytes as unknown as BufferSource);
-    await writer.close();
-    const out = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    void writer.write(bytes as unknown as BufferSource).then(() => writer.close());
+    const out = new Uint8Array(await outPromise);
     return JSON.parse(new TextDecoder().decode(out)) as SignalPayload;
   }
   if (trimmed.startsWith('FC0:')) {
