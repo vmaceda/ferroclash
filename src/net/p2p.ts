@@ -86,12 +86,27 @@ export type NetMessage =
       data: Record<string, unknown>;
     };
 
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
+export interface TurnConfig {
+  urls: string;
+  username?: string;
+  credential?: string;
+}
+
+function buildRtcConfig(turn?: TurnConfig | null): RTCConfiguration {
+  const iceServers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ];
+  if (turn && turn.urls.trim()) {
+    iceServers.push({
+      urls: turn.urls.trim(),
+      username: turn.username?.trim() || undefined,
+      credential: turn.credential?.trim() || undefined,
+    });
+  }
+  return { iceServers, iceCandidatePoolSize: 4 };
+}
 
 function toBase64Url(bytes: Uint8Array): string {
   let bin = '';
@@ -143,21 +158,47 @@ export async function decodeSignal(raw: string): Promise<SignalPayload> {
   throw new Error('Invalid Ferroclash P2P code (expected FC1: or FC0:).');
 }
 
-function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 1800): Promise<void> {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+interface IceStats {
+  host: number;
+  srflx: number;
+  relay: number;
+}
+
+function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 5000): Promise<IceStats> {
+  const stats: IceStats = { host: 0, srflx: 0, relay: 0 };
+  if (pc.iceGatheringState === 'complete') return Promise.resolve(stats);
   return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
+    let done = false;
+    let earlyTimer: number | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(maxTimer);
+      if (earlyTimer !== null) window.clearTimeout(earlyTimer);
       pc.removeEventListener('icegatheringstatechange', onState);
-      resolve();
-    }, timeoutMs);
+      pc.removeEventListener('icecandidate', onCand);
+      resolve(stats);
+    };
+    const maxTimer = window.setTimeout(finish, timeoutMs);
     const onState = () => {
-      if (pc.iceGatheringState === 'complete') {
-        window.clearTimeout(timer);
-        pc.removeEventListener('icegatheringstatechange', onState);
-        resolve();
+      if (pc.iceGatheringState === 'complete') finish();
+    };
+    const onCand = (ev: RTCPeerConnectionIceEvent) => {
+      if (!ev.candidate) {
+        finish();
+        return;
+      }
+      const c = ev.candidate.candidate || '';
+      if (c.includes(' typ relay')) stats.relay++;
+      else if (c.includes(' typ srflx')) stats.srflx++;
+      else if (c.includes(' typ host')) stats.host++;
+
+      if ((stats.srflx > 0 || stats.relay > 0) && earlyTimer === null) {
+        earlyTimer = window.setTimeout(finish, 750);
       }
     };
     pc.addEventListener('icegatheringstatechange', onState);
+    pc.addEventListener('icecandidate', onCand);
   });
 }
 
@@ -229,7 +270,9 @@ export class P2PNetwork {
     this.onPeersChanged?.(this.getPeers());
   }
 
-  public async createHostInvite(hostName: string): Promise<string> {
+  public lastIceStats: IceStats = { host: 0, srflx: 0, relay: 0 };
+
+  public async createHostInvite(hostName: string, turn?: TurnConfig | null): Promise<string> {
     this.role = 'host';
     this.localId = 'host';
     this.localName = hostName.trim() || 'HOST';
@@ -244,7 +287,7 @@ export class P2PNetwork {
     }
 
     const id = `peer_${this.nextGuestIdx++}`;
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection(buildRtcConfig(turn));
     const eventsCh = pc.createDataChannel('events', { ordered: true });
     const stateCh = pc.createDataChannel('state', { ordered: false, maxRetransmits: 0 });
 
@@ -263,7 +306,7 @@ export class P2PNetwork {
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    await waitForIceGathering(pc);
+    this.lastIceStats = await waitForIceGathering(pc);
 
     return encodeSignal({
       v: 1,
@@ -289,7 +332,7 @@ export class P2PNetwork {
     this.onPeersChanged?.(this.getPeers());
   }
 
-  public async joinWithOffer(offerCode: string, guestName: string): Promise<string> {
+  public async joinWithOffer(offerCode: string, guestName: string, turn?: TurnConfig | null): Promise<string> {
     this.disconnect();
     this.role = 'guest';
     this.localId = 'guest';
@@ -300,7 +343,7 @@ export class P2PNetwork {
       throw new Error('Expected a Host Offer code.');
     }
 
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection(buildRtcConfig(turn));
     const slot: PeerConnSlot = {
       id: 'host',
       name: decoded.n || 'HOST',
@@ -327,14 +370,20 @@ export class P2PNetwork {
       if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         slot.connected = false;
         this.onPeersChanged?.(this.getPeers());
-        this.onDisconnected?.(`Host connection ${pc.connectionState}`);
+        const detail =
+          pc.connectionState === 'failed'
+            ? this.lastIceStats.srflx === 0 && this.lastIceStats.relay === 0
+              ? 'Host connection failed (no public ICE candidates — check firewall or add a TURN relay)'
+              : 'Host connection failed (Symmetric NAT / firewall blocked direct P2P — try same Wi-Fi or add a TURN relay)'
+            : `Host connection ${pc.connectionState}`;
+        this.onDisconnected?.(detail);
       }
     };
 
     await pc.setRemoteDescription({ type: 'offer', sdp: decoded.s });
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    await waitForIceGathering(pc);
+    this.lastIceStats = await waitForIceGathering(pc);
 
     return encodeSignal({
       v: 1,

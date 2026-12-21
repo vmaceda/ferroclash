@@ -221,6 +221,15 @@ mpOverlay.innerHTML = `
       <textarea id="mp-answer-out" readonly rows="2" placeholder="Your Answer code will appear here..." style="width:100%;background:#0a0f1a;color:#facc15;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
     </div>
 
+    <details style="margin:6px 0;font-size:0.75rem;color:#94a3b8;">
+      <summary style="cursor:pointer;color:#cbd5e1;">Optional TURN Relay (for strict NAT / mobile data)</summary>
+      <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+        <input type="text" id="mp-turn-url" placeholder="turn:relay.example.com:3478" value="${(localStorage.getItem('fc_turn_url') || '').replace(/"/g, '')}" style="flex:2;min-width:160px;background:#0a0f1a;color:#f8fafc;border:1px solid #334155;border-radius:4px;padding:4px 6px;font-size:0.72rem;" />
+        <input type="text" id="mp-turn-user" placeholder="username" value="${(localStorage.getItem('fc_turn_user') || '').replace(/"/g, '')}" style="flex:1;min-width:80px;background:#0a0f1a;color:#f8fafc;border:1px solid #334155;border-radius:4px;padding:4px 6px;font-size:0.72rem;" />
+        <input type="password" id="mp-turn-pass" placeholder="credential" value="${(localStorage.getItem('fc_turn_pass') || '').replace(/"/g, '')}" style="flex:1;min-width:80px;background:#0a0f1a;color:#f8fafc;border:1px solid #334155;border-radius:4px;padding:4px 6px;font-size:0.72rem;" />
+      </div>
+    </details>
+
     <div id="mp-status" style="font-size:0.8rem;color:#facc15;margin:6px 0;min-height:1.2em;"></div>
     <button class="btn" id="mp-back" style="width:100%;margin-top:4px;">BACK TO MENU</button>
   </div>
@@ -571,13 +580,24 @@ mpNameInput.addEventListener('change', () => {
   localStorage.setItem('fc_callsign', mpNameInput.value.trim() || 'OPERATOR');
 });
 
+function readTurnConfig() {
+  const urls = (mpOverlay.querySelector('#mp-turn-url') as HTMLInputElement).value.trim();
+  const username = (mpOverlay.querySelector('#mp-turn-user') as HTMLInputElement).value.trim();
+  const credential = (mpOverlay.querySelector('#mp-turn-pass') as HTMLInputElement).value.trim();
+  localStorage.setItem('fc_turn_url', urls);
+  localStorage.setItem('fc_turn_user', username);
+  localStorage.setItem('fc_turn_pass', credential);
+  return urls ? { urls, username, credential } : null;
+}
+
 mpOverlay.querySelector('#mp-create-invite')!.addEventListener('click', async () => {
   soundEngine.playUiClick();
   mpStatus.textContent = 'Gathering WebRTC ICE candidates...';
   try {
-    const code = await world.net.createHostInvite(mpNameInput.value);
+    const code = await world.net.createHostInvite(mpNameInput.value, readTurnConfig());
     (mpOverlay.querySelector('#mp-offer-out') as HTMLTextAreaElement).value = code;
-    mpStatus.textContent = 'Invite ready! Send the code or link to your friend.';
+    const st = world.net.lastIceStats;
+    mpStatus.textContent = `Invite ready! (${st.host} local, ${st.srflx} public, ${st.relay} relay ICE)`;
   } catch (err) {
     mpStatus.textContent = `Error: ${(err as Error).message}`;
   }
@@ -618,9 +638,10 @@ mpOverlay.querySelector('#mp-gen-answer')!.addEventListener('click', async () =>
   const offer = (mpOverlay.querySelector('#mp-offer-in') as HTMLTextAreaElement).value;
   mpStatus.textContent = 'Generating WebRTC Answer...';
   try {
-    const ans = await world.net.joinWithOffer(offer, mpNameInput.value);
+    const ans = await world.net.joinWithOffer(offer, mpNameInput.value, readTurnConfig());
     (mpOverlay.querySelector('#mp-answer-out') as HTMLTextAreaElement).value = ans;
-    mpStatus.textContent = 'Answer ready! Copy and send it back to the Host.';
+    const st = world.net.lastIceStats;
+    mpStatus.textContent = `Answer ready! (${st.host} local, ${st.srflx} public, ${st.relay} relay ICE) — send to Host.`;
   } catch (err) {
     mpStatus.textContent = `Error: ${(err as Error).message}`;
   }
