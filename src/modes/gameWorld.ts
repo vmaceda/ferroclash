@@ -37,7 +37,8 @@ import {
 import { ArchetypeId } from '../procgen/sprites';
 import { createLavaMaterial, createProceduralMaterials, createSkyboxTexture, TextureSet } from '../procgen/textures';
 import { ArenaTheme, pickTheme } from '../procgen/themes';
-import { DamageableTarget, ProjectileSystem } from '../weapons/projectiles';
+import { DamageableTarget, ProjectileKind, ProjectileSystem } from '../weapons/projectiles';
+import { NetBotSnap, NetMessage, NetPlayerSnap, P2PNetwork } from '../net/p2p';
 import { WeaponViewmodel } from '../weapons/viewmodel';
 import { WEAPON_ORDER, WEAPONS } from '../weapons/weapons';
 
@@ -234,6 +235,10 @@ export class GameWorld {
   private hydraLockTargetId: string | null = null;
   private hydraLockName: string | null = null;
   private hydraLockProgress = 0;
+  public net = new P2PNetwork();
+  private remotePlayers = new Map<string, BotEntity>();
+  private netSyncTimer = 0;
+  public onNetMatchStart: ((mode: GameModeType, seed: string, stage: number) => void) | null = null;
 
   constructor(container: HTMLElement, public settings: GameSettings) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
@@ -258,6 +263,7 @@ export class GameWorld {
     this.materials = createProceduralMaterials();
     this.gore = new GoreSystem(this.scene);
     this.projectiles = new ProjectileSystem(this.scene, this.gore);
+    this.net.onMessage = (fromId, msg) => this.handleNetMessage(fromId, msg);
     this.projectiles.onExplosion = (pos, radius, heavy) => {
       const dist = this.player.pos.distanceTo(pos);
       const maxRange = radius * 3.8 + 10;
@@ -858,11 +864,46 @@ export class GameWorld {
     }
   }
 
+  launchMultiplayerMatch(mode: GameModeType, seed: string, stage = 1): void {
+    this.ctfLimit = this.settings.ctfLimit || 3;
+    this.startMatch(mode, seed, stage);
+    if (this.net.isHost()) {
+      const peers = this.net.getPeers();
+      for (const peer of peers) {
+        if (peer.id === 'host') continue;
+        const assignedTeam: Team =
+          mode === 'ctf' ? peer.team : mode === 'gauntlet' ? 'blue' : 'none';
+        this.net.sendToPeer(
+          peer.id,
+          {
+            type: 'start',
+            mode,
+            seed,
+            stage,
+            ctfLimit: this.ctfLimit,
+            assignedTeam,
+            peers,
+          },
+          true
+        );
+      }
+    }
+  }
+
   private loadLevel(): void {
     this.buildLevelEnvironment();
+    this.remotePlayers.clear();
 
     // Spawn Player
-    const playerTeam: Team = this.mode === 'ctf' ? 'blue' : 'none';
+    const playerTeam: Team = this.net.isActive()
+      ? this.mode === 'ctf'
+        ? this.net.localTeam
+        : this.mode === 'gauntlet'
+        ? 'blue'
+        : 'none'
+      : this.mode === 'ctf'
+      ? 'blue'
+      : 'none';
     const pSpawn =
       this.level.spawns.find((s) => s.team === playerTeam) ?? this.level.spawns[0];
     this.player.resetForSpawn(
@@ -872,6 +913,30 @@ export class GameWorld {
       this.mode === 'gauntlet' ? 0 : 1.5
     );
     this.viewmodel.setWeapon(this.player.currentWeapon);
+
+    // Spawn Remote Human Players (P2P)
+    let redHumans = playerTeam === 'red' ? 1 : 0;
+    let blueHumans = playerTeam === 'blue' ? 1 : 0;
+    if (this.net.isActive()) {
+      let peerIdx = 0;
+      for (const peer of this.net.getPeers()) {
+        if (peer.id === this.net.localId) continue;
+        const rTeam: Team = this.mode === 'ctf' ? peer.team : this.mode === 'gauntlet' ? 'blue' : 'none';
+        if (rTeam === 'red') redHumans++;
+        if (rTeam === 'blue') blueHumans++;
+        const pool = this.level.spawns.filter((s) => s.team === rTeam);
+        const sp = (pool.length > 0 ? pool : this.level.spawns)[(peerIdx + 1) % Math.max(1, pool.length || this.level.spawns.length)] ?? this.level.spawns[0];
+        const arch: ArchetypeId = rTeam === 'red' ? 'gladiator_red' : rTeam === 'blue' ? 'gladiator_blue' : 'gladiator_gold';
+        const rp = new BotEntity(peer.id, peer.name, arch, rTeam, true, this.scene);
+        rp.setCallsign(peer.name, rTeam);
+        rp.spawnAt(sp.position.clone().add(new THREE.Vector3((peerIdx - 1) * 1.5, 0, 0)), sp.yaw);
+        rp.netTargetPos.copy(rp.pos);
+        rp.netTargetYaw = rp.yaw;
+        this.remotePlayers.set(peer.id, rp);
+        this.bots.push(rp);
+        peerIdx++;
+      }
+    }
 
     // Spawn Enemies or Bots
     if (this.mode === 'gauntlet') {
@@ -917,18 +982,20 @@ export class GameWorld {
       const blueNames = ['BLUE-AEGIS', 'BLUE-BOLT', 'BLUE-VANGUARD', 'BLUE-TALON', 'BLUE-WARDEN'];
       const redSpawns = this.level.spawns.filter((s) => s.team === 'red');
       const blueSpawns = this.level.spawns.filter((s) => s.team === 'blue');
-      for (let i = 0; i < 6; i++) {
+      const redCount = Math.max(0, 6 - redHumans);
+      const blueCount = Math.max(0, 6 - blueHumans);
+      for (let i = 0; i < redCount; i++) {
         const sp = redSpawns[i % redSpawns.length] ?? this.level.spawns[0];
         const jitter = i >= redSpawns.length ? new THREE.Vector3(((i % 3) - 1) * 2.4, 0, Math.floor(i / 3) * 2.0) : new THREE.Vector3();
-        const bot = new BotEntity(`red_${i}`, redNames[i], 'gladiator_red', 'red', true, this.scene);
+        const bot = new BotEntity(`red_${i}`, redNames[i % redNames.length], 'gladiator_red', 'red', true, this.scene);
         bot.maxHealth = Math.round(bot.maxHealth * this.activeMutator.enemyHpMult);
         bot.spawnAt(sp.position.clone().add(jitter), sp.yaw);
         this.bots.push(bot);
       }
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < blueCount; i++) {
         const sp = blueSpawns[i % blueSpawns.length] ?? this.level.spawns[0];
         const jitter = i >= blueSpawns.length ? new THREE.Vector3(((i % 3) - 1) * 2.4, 0, Math.floor(i / 3) * 2.0) : new THREE.Vector3();
-        const bot = new BotEntity(`blue_${i}`, blueNames[i], 'gladiator_blue', 'blue', true, this.scene);
+        const bot = new BotEntity(`blue_${i}`, blueNames[i % blueNames.length], 'gladiator_blue', 'blue', true, this.scene);
         bot.maxHealth = Math.round(bot.maxHealth * this.activeMutator.enemyHpMult);
         bot.spawnAt(sp.position.clone().add(jitter), sp.yaw);
         this.bots.push(bot);
@@ -1354,6 +1421,20 @@ export class GameWorld {
         p.fireCooldown = 0.65 / rateMult;
         soundEngine.playWeaponFire('hydra', true);
         this.viewmodel.triggerFire(true);
+        if (this.net.isGuest()) {
+          this.net.sendToHost(
+            {
+              type: 'c_fire',
+              weapon: 'hydra',
+              alt: true,
+              origin: [spawnPos.x, spawnPos.y, spawnPos.z],
+              dir: [aimDir.x, aimDir.y, aimDir.z],
+              homingTargetId: lockedId,
+            },
+            true
+          );
+          return;
+        }
         const right = new THREE.Vector3().crossVectors(aimDir, new THREE.Vector3(0, 1, 0)).normalize();
         const up = new THREE.Vector3().crossVectors(right, aimDir).normalize();
 
@@ -1417,6 +1498,21 @@ export class GameWorld {
       this.viewmodel.triggerFire(isHeavy);
       if (input.usingGamepad) this.input.rumble(isHeavy ? 95 : 65, isHeavy ? 0.4 : 0.22, isHeavy ? 0.75 : 0.45, this.settings.gamepadVibration);
 
+      if (this.net.isGuest()) {
+        const fOrigin = wId === 'prism' || wId === 'railgun' ? eye : spawnPos;
+        this.net.sendToHost(
+          {
+            type: 'c_fire',
+            weapon: wId,
+            alt: false,
+            origin: [fOrigin.x, fOrigin.y, fOrigin.z],
+            dir: [aimDir.x, aimDir.y, aimDir.z],
+          },
+          true
+        );
+        return;
+      }
+
       if (wId === 'hydra') {
         this.projectiles.spawnProjectile('rocket', 'player', p.team, def.name, spawnPos, aimDir.clone().multiplyScalar(36), dmgMult, splashMult);
       } else if (wId === 'shredder') {
@@ -1467,6 +1563,20 @@ export class GameWorld {
       soundEngine.playWeaponFire(wId, true);
       this.viewmodel.triggerFire(true);
       if (input.usingGamepad) this.input.rumble(105, 0.45, 0.8, this.settings.gamepadVibration);
+
+      if (this.net.isGuest()) {
+        this.net.sendToHost(
+          {
+            type: 'c_fire',
+            weapon: wId,
+            alt: true,
+            origin: [spawnPos.x, spawnPos.y, spawnPos.z],
+            dir: [aimDir.x, aimDir.y, aimDir.z],
+          },
+          true
+        );
+        return;
+      }
 
       if (wId === 'shredder') {
         this.projectiles.spawnProjectile('canister', 'player', p.team, 'Shrapnel Canister', spawnPos, aimDir.clone().multiplyScalar(28).add(new THREE.Vector3(0, 4, 0)), dmgMult, splashMult);
@@ -1682,11 +1792,11 @@ export class GameWorld {
       }
 
       // Encounter Director (Gauntlet room lockdowns + Boss Phase 2 summon)
-      if (this.mode === 'gauntlet') {
+      if (this.mode === 'gauntlet' && !this.net.isGuest()) {
         this.updateEncounterDirector();
       }
 
-      // Update Bots
+      // Update Bots & Remote Human Players
       const aiTargets = [
         { id: 'player', pos: this.player.pos, team: this.player.team, alive: this.player.alive },
         ...this.bots.map((b) => ({ id: b.id, pos: b.pos, team: b.team, alive: b.alive })),
@@ -1697,6 +1807,11 @@ export class GameWorld {
           : 1 + Math.max(0, this.stage - 1) * 0.12;
 
       for (const bot of this.bots) {
+        if (bot.isRemoteHuman || this.net.isGuest()) {
+          bot.stepRemoteInterpolation(dt);
+          bot.updateSprite(this.camera.position, dt);
+          continue;
+        }
         if (!bot.alive && bot.isBotPlayer && bot.respawnTimer <= 0) {
           const sp = this.pickSafeBotSpawn(bot.team);
           bot.spawnAt(sp.position, sp.yaw);
@@ -1921,6 +2036,11 @@ export class GameWorld {
       // CTF Flag Logic
       if (this.mode === 'ctf' && this.level.redFlagPos && this.level.blueFlagPos) {
         this.updateCTF();
+      }
+
+      // P2P Multiplayer Network Sync (20Hz)
+      if (this.net.isActive()) {
+        this.stepNetworkSync(dt, targets);
       }
     }
 
@@ -2524,6 +2644,10 @@ export class GameWorld {
       this.blueFlagMesh.rotation.y = Math.sin(this.animTime * 0.7 + 1.0) * 0.12;
     }
 
+    if (this.net.isGuest()) {
+      return;
+    }
+
     // Player (Blue team) touching Red Flag
     if (this.player.alive && this.player.carryingFlag === 'none' && !redCarrier) {
       if (this.player.pos.distanceTo(redFlagActual) < 2.2) {
@@ -2591,6 +2715,278 @@ export class GameWorld {
           }
         }
       }
+    }
+  }
+
+  private handleNetMessage(fromId: string, msg: NetMessage): void {
+    if (msg.type === 'start' && this.net.isGuest()) {
+      this.ctfLimit = msg.ctfLimit;
+      this.net.localId =
+        msg.peers.find((p) => p.name === this.net.localName && p.id !== 'host')?.id ?? 'peer_1';
+      this.net.localTeam = msg.assignedTeam;
+      this.startMatch(msg.mode, msg.seed, msg.stage);
+      this.onNetMatchStart?.(msg.mode, msg.seed, msg.stage);
+      return;
+    }
+
+    if (msg.type === 'c_state' && this.net.isHost()) {
+      const rp = this.remotePlayers.get(fromId);
+      if (rp) {
+        rp.netTargetPos.set(msg.pos[0], msg.pos[1], msg.pos[2]);
+        rp.netTargetYaw = msg.yaw;
+      }
+      return;
+    }
+
+    if (msg.type === 'c_fire' && this.net.isHost()) {
+      const rp = this.remotePlayers.get(fromId);
+      if (!rp || !rp.alive) return;
+      rp.triggerRemoteAttack();
+      const origin = new THREE.Vector3(msg.origin[0], msg.origin[1], msg.origin[2]);
+      const dir = new THREE.Vector3(msg.dir[0], msg.dir[1], msg.dir[2]).normalize();
+      this.fireRemoteWeapon(fromId, rp.team, msg.weapon, msg.alt, origin, dir, msg.homingTargetId);
+      this.net.broadcast(
+        {
+          type: 'h_fx',
+          kind: msg.weapon === 'prism' || msg.weapon === 'railgun' ? 'hitscan' : 'proj',
+          data: {
+            fromId,
+            weapon: msg.weapon,
+            alt: msg.alt,
+            origin: msg.origin,
+            dir: msg.dir,
+          },
+        },
+        true
+      );
+      return;
+    }
+
+    if (msg.type === 'h_snap' && this.net.isGuest()) {
+      this.redScore = msg.redScore;
+      this.blueScore = msg.blueScore;
+      this.fragLimit = msg.fragLimit;
+      this.ctfLimit = msg.ctfLimit;
+      this.matchOver = msg.matchOver;
+      this.winnerText = msg.winnerText;
+      this.redFlagDroppedPos = msg.redDrop ? new THREE.Vector3(...msg.redDrop) : null;
+      this.blueFlagDroppedPos = msg.blueDrop ? new THREE.Vector3(...msg.blueDrop) : null;
+
+      for (const ps of msg.players) {
+        if (ps.id === this.net.localId) {
+          const wasAlive = this.player.alive;
+          this.player.health = ps.hp;
+          this.player.maxHealth = ps.maxHp;
+          this.player.armor = ps.armor;
+          this.player.carryingFlag = ps.flag;
+          this.player.kills = ps.kills;
+          this.player.deaths = ps.deaths;
+          this.player.alive = ps.alive;
+          if (!wasAlive && ps.alive) {
+            this.player.pos.set(ps.pos[0], ps.pos[1], ps.pos[2]);
+            this.player.vel.set(0, 0, 0);
+          }
+        } else {
+          const rp = this.remotePlayers.get(ps.id);
+          if (rp) {
+            rp.netTargetPos.set(ps.pos[0], ps.pos[1], ps.pos[2]);
+            rp.netTargetYaw = ps.yaw;
+            rp.health = ps.hp;
+            rp.alive = ps.alive;
+            rp.carryingFlag = ps.flag;
+            rp.kills = ps.kills;
+            rp.deaths = ps.deaths;
+          }
+        }
+      }
+
+      for (const bs of msg.bots) {
+        const bot = this.bots.find((b) => b.id === bs.id);
+        if (bot) {
+          bot.netTargetPos.set(bs.pos[0], bs.pos[1], bs.pos[2]);
+          bot.netTargetYaw = bs.yaw;
+          bot.health = bs.hp;
+          bot.alive = bs.alive;
+          bot.carryingFlag = bs.flag;
+        }
+      }
+      return;
+    }
+
+    if (msg.type === 'h_fx' && this.net.isGuest()) {
+      const d = msg.data;
+      if (d.fromId === this.net.localId) return;
+      const origin = new THREE.Vector3(...(d.origin as [number, number, number]));
+      const dir = new THREE.Vector3(...(d.dir as [number, number, number])).normalize();
+      const rp = this.remotePlayers.get(String(d.fromId));
+      if (rp) rp.triggerRemoteAttack();
+      if (msg.kind === 'hitscan') {
+        const end = origin.clone().addScaledVector(dir, 60);
+        this.projectiles.spawnBeam(origin, end, d.weapon === 'railgun' ? 0xa855f7 : 0x00e5ff, 0.08, true);
+      } else if (msg.kind === 'proj') {
+        const pKind: ProjectileKind =
+          d.weapon === 'hydra'
+            ? 'rocket'
+            : d.weapon === 'cleaver'
+            ? 'cleaver'
+            : d.weapon === 'sludge'
+            ? 'sludge'
+            : d.weapon === 'singularity'
+            ? 'singularity'
+            : 'shard';
+        this.projectiles.spawnProjectile(pKind, String(d.fromId), rp?.team ?? 'none', String(d.weapon), origin, dir.multiplyScalar(34));
+      }
+    }
+  }
+
+  private fireRemoteWeapon(
+    ownerId: string,
+    ownerTeam: Team,
+    weapon: string,
+    alt: boolean,
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    homingTargetId?: string
+  ): void {
+    const targets: DamageableTarget[] = [
+      {
+        id: 'player',
+        team: this.player.team,
+        alive: this.player.alive,
+        pos: this.player.pos,
+        center: this.player.pos.clone().add(new THREE.Vector3(0, 0.9, 0)),
+        headPos: this.player.getEyePosition(),
+        radius: this.player.radius,
+        height: this.player.height,
+        applyDamage: (amt, kb, kOwnerId, wLabel, attackerPos) => {
+          const died = this.player.takeDamage(amt, kb, attackerPos);
+          if (died) this.registerKill(kOwnerId, 'player', wLabel);
+        },
+      },
+      ...this.bots.map((b) => ({
+        id: b.id,
+        team: b.team,
+        alive: b.alive,
+        pos: b.pos,
+        center: b.getCenter(),
+        headPos: b.getHeadPos(),
+        radius: b.radius,
+        height: b.height,
+        applyDamage: (amt: number, kb: THREE.Vector3, kOwnerId: string, wLabel: string) => {
+          const died = b.takeDamage(amt, kb, kOwnerId);
+          if (died) {
+            b.triggerDeath(false);
+            this.registerKill(kOwnerId, b.id, wLabel);
+          }
+        },
+      })),
+    ];
+
+    if (weapon === 'prism' && !alt) {
+      this.projectiles.fireHitscan(origin, dir, 90, 0x00e5ff, 44, 12, false, ownerId, ownerTeam, 'Prism Lance', this.level.blocks, targets, true);
+    } else if (weapon === 'railgun') {
+      this.projectiles.fireHitscan(origin, dir, 150, 0xa855f7, 95, 16, true, ownerId, ownerTeam, 'Void-Piercer Railgun', this.level.blocks, targets, false);
+    } else {
+      const pKind: ProjectileKind =
+        weapon === 'hydra'
+          ? 'rocket'
+          : weapon === 'shredder'
+          ? alt
+            ? 'canister'
+            : 'shard'
+          : weapon === 'prism'
+          ? 'prism_orb'
+          : weapon === 'cleaver'
+          ? alt
+            ? 'cleaver_exp'
+            : 'cleaver'
+          : weapon === 'sludge'
+          ? alt
+            ? 'sludge_mega'
+            : 'sludge'
+          : 'singularity';
+      const speed = pKind === 'singularity' ? 14 : pKind === 'prism_orb' ? 15 : 36;
+      this.projectiles.spawnProjectile(pKind, ownerId, ownerTeam, weapon, origin, dir.multiplyScalar(speed), 1.0, 1.0, undefined, homingTargetId);
+    }
+  }
+
+  private stepNetworkSync(dt: number, _targets: DamageableTarget[]): void {
+    this.netSyncTimer += dt;
+    if (this.netSyncTimer < 0.05) return;
+    this.netSyncTimer = 0;
+
+    if (this.net.isGuest()) {
+      this.net.sendToHost({
+        type: 'c_state',
+        pos: [this.player.pos.x, this.player.pos.y, this.player.pos.z],
+        yaw: this.player.yaw,
+        pitch: this.player.pitch,
+        weapon: this.player.currentWeapon,
+        alive: this.player.alive,
+      });
+      return;
+    }
+
+    if (this.net.isHost()) {
+      const players: NetPlayerSnap[] = [
+        {
+          id: 'host',
+          name: this.net.localName,
+          team: this.player.team,
+          pos: [this.player.pos.x, this.player.pos.y, this.player.pos.z],
+          yaw: this.player.yaw,
+          hp: Math.ceil(this.player.health),
+          maxHp: this.player.maxHealth,
+          armor: Math.ceil(this.player.armor),
+          alive: this.player.alive,
+          flag: this.player.carryingFlag,
+          kills: this.player.kills,
+          deaths: this.player.deaths,
+          weapon: this.player.currentWeapon,
+        },
+      ];
+      for (const [peerId, rp] of this.remotePlayers) {
+        players.push({
+          id: peerId,
+          name: rp.name,
+          team: rp.team,
+          pos: [rp.pos.x, rp.pos.y, rp.pos.z],
+          yaw: rp.yaw,
+          hp: Math.ceil(rp.health),
+          maxHp: rp.maxHealth,
+          armor: 0,
+          alive: rp.alive,
+          flag: rp.carryingFlag,
+          kills: rp.kills,
+          deaths: rp.deaths,
+          weapon: 'hydra',
+        });
+      }
+
+      const bots: NetBotSnap[] = this.bots
+        .filter((b) => !b.isRemoteHuman)
+        .map((b) => ({
+          id: b.id,
+          pos: [b.pos.x, b.pos.y, b.pos.z],
+          yaw: b.yaw,
+          hp: Math.ceil(b.health),
+          alive: b.alive,
+          flag: b.carryingFlag,
+        }));
+
+      this.net.broadcast({
+        type: 'h_snap',
+        redScore: this.redScore,
+        blueScore: this.blueScore,
+        fragLimit: this.fragLimit,
+        ctfLimit: this.ctfLimit,
+        matchOver: this.matchOver,
+        winnerText: this.winnerText,
+        redDrop: this.redFlagDroppedPos ? [this.redFlagDroppedPos.x, this.redFlagDroppedPos.y, this.redFlagDroppedPos.z] : null,
+        blueDrop: this.blueFlagDroppedPos ? [this.blueFlagDroppedPos.x, this.blueFlagDroppedPos.y, this.blueFlagDroppedPos.z] : null,
+        players,
+        bots,
+      });
     }
   }
 }

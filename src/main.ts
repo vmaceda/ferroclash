@@ -162,7 +162,10 @@ menuOverlay.innerHTML = `
       <b>GAMEPAD / MOBILE:</b> Twin-Stick • RT/LT Fire/Alt • A Jump • Look & Aim Assist
     </div>
 
-    <button class="btn btn-primary" id="btn-launch">ENTER ARENA</button>
+    <div style="display:flex;gap:10px;width:100%;">
+      <button class="btn btn-primary" id="btn-launch" style="flex:1;">ENTER ARENA</button>
+      <button class="btn" id="btn-mp-open" style="flex:1;border-color:#38bdf8;color:#38bdf8;">MULTIPLAYER (P2P)</button>
+    </div>
     <div class="menu-footer">
       <span id="menu-gp-status">LIVE 3D ARENA PREVIEW</span>
       <span class="build-badge" id="menu-build-badge">${buildFullLabel}</span>
@@ -170,6 +173,59 @@ menuOverlay.innerHTML = `
   </div>
 `;
 app.appendChild(menuOverlay);
+
+const mpOverlay = document.createElement('div');
+mpOverlay.className = 'overlay-screen hidden';
+mpOverlay.innerHTML = `
+  <h2 class="title-logo" style="font-size:2.2rem;">SERVERLESS P2P MULTIPLAYER</h2>
+  <div class="panel" style="max-width:680px;max-height:82vh;overflow-y:auto;">
+    <div class="hazard-bar"></div>
+    <div class="row">
+      <span>CALLSIGN</span>
+      <input type="text" id="mp-name" maxlength="14" value="${(localStorage.getItem('fc_callsign') || 'OPERATOR').replace(/"/g, '')}" style="background:#0f172a;color:#f8fafc;border:1px solid #334155;padding:6px 10px;border-radius:4px;width:180px;" />
+    </div>
+    <div class="row" style="justify-content:center;gap:10px;margin:8px 0;">
+      <button class="btn btn-primary" id="mp-tab-host" style="flex:1;">HOST MATCH</button>
+      <button class="btn" id="mp-tab-join" style="flex:1;">JOIN MATCH</button>
+    </div>
+
+    <div id="mp-host-pane">
+      <div style="font-size:0.78rem;color:#94a3b8;margin-bottom:6px;">
+        1. Click <b>CREATE INVITE</b> &amp; send the code/link to a friend (no server needed).<br/>
+        2. Paste their Answer code below &amp; click <b>CONNECT GUEST</b> (up to 3 guests).
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:6px;">
+        <button class="btn" id="mp-create-invite">CREATE INVITE</button>
+        <button class="btn" id="mp-copy-offer">COPY CODE</button>
+        <button class="btn" id="mp-copy-link">COPY LINK</button>
+      </div>
+      <textarea id="mp-offer-out" readonly rows="2" placeholder="Host invite code will appear here..." style="width:100%;background:#0a0f1a;color:#38bdf8;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input type="text" id="mp-answer-in" placeholder="Paste Guest Answer code (FC1:...) here" style="flex:1;background:#0a0f1a;color:#f8fafc;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.75rem;" />
+        <button class="btn" id="mp-accept-answer">CONNECT GUEST</button>
+      </div>
+      <div id="mp-roster" style="background:#0a0f1a;border:1px solid #1e293b;border-radius:4px;padding:8px;margin-bottom:10px;font-size:0.8rem;">No guests connected yet.</div>
+      <button class="btn btn-primary" id="mp-launch" style="width:100%;">LAUNCH P2P MATCH (${selectedMode.toUpperCase()})</button>
+    </div>
+
+    <div id="mp-join-pane" class="hidden">
+      <div style="font-size:0.78rem;color:#94a3b8;margin-bottom:6px;">
+        1. Paste the Host's Invite code (or open their invite link).<br/>
+        2. Click <b>GENERATE ANSWER</b>, copy it, and send it back to the Host.
+      </div>
+      <textarea id="mp-offer-in" rows="2" placeholder="Paste Host Offer code (FC1:...) here" style="width:100%;background:#0a0f1a;color:#f8fafc;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <button class="btn btn-primary" id="mp-gen-answer" style="flex:1;">GENERATE ANSWER</button>
+        <button class="btn" id="mp-copy-answer">COPY ANSWER</button>
+      </div>
+      <textarea id="mp-answer-out" readonly rows="2" placeholder="Your Answer code will appear here..." style="width:100%;background:#0a0f1a;color:#facc15;border:1px solid #334155;border-radius:4px;padding:6px;font-size:0.72rem;resize:none;margin-bottom:8px;"></textarea>
+    </div>
+
+    <div id="mp-status" style="font-size:0.8rem;color:#facc15;margin:6px 0;min-height:1.2em;"></div>
+    <button class="btn" id="mp-back" style="width:100%;margin-top:4px;">BACK TO MENU</button>
+  </div>
+`;
+app.appendChild(mpOverlay);
 
 const pauseOverlay = document.createElement('div');
 pauseOverlay.className = 'overlay-screen hidden';
@@ -421,6 +477,7 @@ menuOverlay.querySelector('#btn-launch')!.addEventListener('click', () => {
 
   const seed = (menuOverlay.querySelector('#seed-input') as HTMLInputElement).value || randomSeedString();
   currentSeed = seed;
+  world.net.disconnect();
   world.startMatch(selectedMode, seed, 1);
   inGame = true;
   world.paused = false;
@@ -428,6 +485,187 @@ menuOverlay.querySelector('#btn-launch')!.addEventListener('click', () => {
   hud.setVisible(true);
   world.input.requestPointerLock();
 });
+
+// P2P Multiplayer Lobby Wiring
+const mpStatus = mpOverlay.querySelector('#mp-status') as HTMLElement;
+const mpHostPane = mpOverlay.querySelector('#mp-host-pane') as HTMLElement;
+const mpJoinPane = mpOverlay.querySelector('#mp-join-pane') as HTMLElement;
+const mpTabHost = mpOverlay.querySelector('#mp-tab-host') as HTMLButtonElement;
+const mpTabJoin = mpOverlay.querySelector('#mp-tab-join') as HTMLButtonElement;
+const mpNameInput = mpOverlay.querySelector('#mp-name') as HTMLInputElement;
+const mpRoster = mpOverlay.querySelector('#mp-roster') as HTMLElement;
+const mpLaunchBtn = mpOverlay.querySelector('#mp-launch') as HTMLButtonElement;
+
+function renderMpRoster(): void {
+  const peers = world.net.getPeers();
+  if (peers.length === 0) {
+    mpRoster.textContent = 'No guests connected yet.';
+    return;
+  }
+  mpRoster.innerHTML = peers
+    .map(
+      (p) =>
+        `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;">
+          <span>${p.connected ? '🟢' : '🟡'} <b>${p.name}</b> (${p.id})</span>
+          <button class="btn mp-team-toggle" data-peer="${p.id}" style="padding:2px 8px;font-size:0.72rem;">TEAM: ${p.team.toUpperCase()}</button>
+        </div>`
+    )
+    .join('');
+  mpRoster.querySelectorAll('.mp-team-toggle').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pid = (btn as HTMLElement).dataset.peer!;
+      const cur = world.net.getPeers().find((x) => x.id === pid)?.team ?? 'blue';
+      world.net.setPeerTeam(pid, cur === 'blue' ? 'red' : 'blue');
+    });
+  });
+}
+
+world.net.onPeersChanged = () => renderMpRoster();
+world.net.onConnected = () => {
+  mpStatus.textContent = 'CONNECTED TO HOST! Waiting for Host to launch match...';
+};
+world.net.onDisconnected = (reason) => {
+  mpStatus.textContent = `Disconnected: ${reason}`;
+};
+world.onNetMatchStart = () => {
+  soundEngine.init();
+  soundEngine.setVolumes(settings.sfxVolume, settings.musicVolume);
+  soundEngine.playUiLaunch();
+  inGame = true;
+  world.paused = false;
+  menuOverlay.classList.add('hidden');
+  mpOverlay.classList.add('hidden');
+  hud.setVisible(true);
+  world.input.requestPointerLock();
+};
+
+menuOverlay.querySelector('#btn-mp-open')!.addEventListener('click', () => {
+  soundEngine.playUiClick();
+  mpLaunchBtn.textContent = `LAUNCH P2P MATCH (${selectedMode.toUpperCase()})`;
+  menuOverlay.classList.add('hidden');
+  mpOverlay.classList.remove('hidden');
+  renderMpRoster();
+});
+
+mpOverlay.querySelector('#mp-back')!.addEventListener('click', () => {
+  soundEngine.playUiClick();
+  mpOverlay.classList.add('hidden');
+  menuOverlay.classList.remove('hidden');
+});
+
+mpTabHost.addEventListener('click', () => {
+  mpHostPane.classList.remove('hidden');
+  mpJoinPane.classList.add('hidden');
+  mpTabHost.classList.add('btn-primary');
+  mpTabJoin.classList.remove('btn-primary');
+});
+
+mpTabJoin.addEventListener('click', () => {
+  mpJoinPane.classList.remove('hidden');
+  mpHostPane.classList.add('hidden');
+  mpTabJoin.classList.add('btn-primary');
+  mpTabHost.classList.remove('btn-primary');
+});
+
+mpNameInput.addEventListener('change', () => {
+  localStorage.setItem('fc_callsign', mpNameInput.value.trim() || 'OPERATOR');
+});
+
+mpOverlay.querySelector('#mp-create-invite')!.addEventListener('click', async () => {
+  soundEngine.playUiClick();
+  mpStatus.textContent = 'Gathering WebRTC ICE candidates...';
+  try {
+    const code = await world.net.createHostInvite(mpNameInput.value);
+    (mpOverlay.querySelector('#mp-offer-out') as HTMLTextAreaElement).value = code;
+    mpStatus.textContent = 'Invite ready! Send the code or link to your friend.';
+  } catch (err) {
+    mpStatus.textContent = `Error: ${(err as Error).message}`;
+  }
+});
+
+mpOverlay.querySelector('#mp-copy-offer')!.addEventListener('click', () => {
+  const val = (mpOverlay.querySelector('#mp-offer-out') as HTMLTextAreaElement).value;
+  if (val) {
+    navigator.clipboard?.writeText(val).catch(() => {});
+    mpStatus.textContent = 'Invite code copied to clipboard!';
+  }
+});
+
+mpOverlay.querySelector('#mp-copy-link')!.addEventListener('click', () => {
+  const val = (mpOverlay.querySelector('#mp-offer-out') as HTMLTextAreaElement).value;
+  if (val) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('join', val);
+    navigator.clipboard?.writeText(url.toString()).catch(() => {});
+    mpStatus.textContent = 'Shareable invite link copied!';
+  }
+});
+
+mpOverlay.querySelector('#mp-accept-answer')!.addEventListener('click', async () => {
+  soundEngine.playUiClick();
+  const ans = (mpOverlay.querySelector('#mp-answer-in') as HTMLInputElement).value;
+  try {
+    await world.net.acceptGuestAnswer(ans);
+    (mpOverlay.querySelector('#mp-answer-in') as HTMLInputElement).value = '';
+    mpStatus.textContent = 'Answer accepted — establishing P2P DataChannel...';
+  } catch (err) {
+    mpStatus.textContent = `Error: ${(err as Error).message}`;
+  }
+});
+
+mpOverlay.querySelector('#mp-gen-answer')!.addEventListener('click', async () => {
+  soundEngine.playUiClick();
+  const offer = (mpOverlay.querySelector('#mp-offer-in') as HTMLTextAreaElement).value;
+  mpStatus.textContent = 'Generating WebRTC Answer...';
+  try {
+    const ans = await world.net.joinWithOffer(offer, mpNameInput.value);
+    (mpOverlay.querySelector('#mp-answer-out') as HTMLTextAreaElement).value = ans;
+    mpStatus.textContent = 'Answer ready! Copy and send it back to the Host.';
+  } catch (err) {
+    mpStatus.textContent = `Error: ${(err as Error).message}`;
+  }
+});
+
+mpOverlay.querySelector('#mp-copy-answer')!.addEventListener('click', () => {
+  const val = (mpOverlay.querySelector('#mp-answer-out') as HTMLTextAreaElement).value;
+  if (val) {
+    navigator.clipboard?.writeText(val).catch(() => {});
+    mpStatus.textContent = 'Answer code copied! Send it to the Host.';
+  }
+});
+
+mpLaunchBtn.addEventListener('click', () => {
+  if (!world.net.isHost() || world.net.getPeers().filter((p) => p.connected).length < 2) {
+    mpStatus.textContent = 'Connect at least 1 guest before launching P2P match.';
+    return;
+  }
+  settings.quality = (menuOverlay.querySelector('#sel-quality') as HTMLSelectElement).value as GameSettings['quality'];
+  settings.mobileControls = (menuOverlay.querySelector('#sel-touch') as HTMLSelectElement).value as GameSettings['mobileControls'];
+  settings.mutatorPreference = (menuOverlay.querySelector('#sel-mutator') as HTMLSelectElement).value as GameSettings['mutatorPreference'];
+  settings.mobileAutoFire = (menuOverlay.querySelector('#chk-autofire') as HTMLInputElement).checked;
+  world.applyQuality();
+  soundEngine.init();
+  soundEngine.setVolumes(settings.sfxVolume, settings.musicVolume);
+  soundEngine.playUiLaunch();
+
+  const seed = (menuOverlay.querySelector('#seed-input') as HTMLInputElement).value || randomSeedString();
+  currentSeed = seed;
+  world.launchMultiplayerMatch(selectedMode, seed, 1);
+  inGame = true;
+  world.paused = false;
+  menuOverlay.classList.add('hidden');
+  mpOverlay.classList.add('hidden');
+  hud.setVisible(true);
+  world.input.requestPointerLock();
+});
+
+const urlJoinParam = new URLSearchParams(window.location.search).get('join');
+if (urlJoinParam) {
+  (mpOverlay.querySelector('#mp-offer-in') as HTMLTextAreaElement).value = urlJoinParam;
+  mpTabJoin.click();
+  menuOverlay.classList.add('hidden');
+  mpOverlay.classList.remove('hidden');
+}
 
 pauseOverlay.querySelector('#btn-resume')!.addEventListener('click', () => {
   soundEngine.playUiClick();

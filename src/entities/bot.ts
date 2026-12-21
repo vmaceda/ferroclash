@@ -203,6 +203,10 @@ export class BotEntity {
   private pathCacheTimer = 0;
   private wallSlideTimer = 0;
   private wallSlideSign = 1;
+  public isRemoteHuman = false;
+  public netTargetPos = new THREE.Vector3();
+  public netTargetYaw = 0;
+  private callsignSprite: THREE.Sprite | null = null;
 
   constructor(
     id: string,
@@ -410,9 +414,59 @@ export class BotEntity {
     return new THREE.Vector3(this.pos.x, this.pos.y + this.height * 0.85, this.pos.z);
   }
 
+  setCallsign(label: string, team: Team): void {
+    this.isRemoteHuman = true;
+    this.name = label;
+    this.team = team;
+    if (this.callsignSprite) {
+      this.sceneRef.remove(this.callsignSprite);
+      (this.callsignSprite.material as THREE.SpriteMaterial).map?.dispose();
+      (this.callsignSprite.material as THREE.SpriteMaterial).dispose();
+    }
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 48;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
+    ctx.fillRect(4, 4, 248, 40);
+    ctx.strokeStyle = team === 'red' ? '#ff5a1f' : team === 'blue' ? '#38bdf8' : '#facc15';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, 248, 40);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label.slice(0, 14), 128, 25);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true });
+    this.callsignSprite = new THREE.Sprite(mat);
+    this.callsignSprite.scale.set(2.2, 0.42, 1);
+    this.sceneRef.add(this.callsignSprite);
+  }
+
+  triggerRemoteAttack(): void {
+    this.attackFlash = 0.25;
+    this.playAnimation('attack', true);
+  }
+
+  stepRemoteInterpolation(dt: number): void {
+    const prevX = this.pos.x;
+    const prevZ = this.pos.z;
+    const alpha = Math.min(1, dt * 16);
+    this.pos.lerp(this.netTargetPos, alpha);
+    const invDt = Math.max(1e-3, dt);
+    this.vel.set((this.pos.x - prevX) / invDt, 0, (this.pos.z - prevZ) / invDt);
+    let dy = this.netTargetYaw - this.yaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    this.yaw += dy * alpha;
+  }
+
   updateSprite(cameraPos: THREE.Vector3, dt: number): void {
     if (!this.alive) {
       this.attackFlashSprite.visible = false;
+      if (this.callsignSprite) this.callsignSprite.visible = false;
       if (this.laserLine) this.laserLine.visible = false;
       if (this.bossLight) this.bossLight.visible = false;
       if (this.deathCorpseTimer > 0 && this.model3D) {
@@ -425,6 +479,10 @@ export class BotEntity {
       return;
     }
 
+    if (this.callsignSprite) {
+      this.callsignSprite.visible = true;
+      this.callsignSprite.position.set(this.pos.x, this.pos.y + this.height + 0.65, this.pos.z);
+    }
     if (this.bossLight) {
       this.bossLight.visible = true;
       this.bossLight.position.set(this.pos.x, this.pos.y + this.height * 0.7, this.pos.z);
@@ -1011,6 +1069,12 @@ export class BotEntity {
       this.laserLine.geometry.dispose();
       (this.laserLine.material as THREE.Material).dispose();
       this.laserLine = null;
+    }
+    if (this.callsignSprite) {
+      scene.remove(this.callsignSprite);
+      (this.callsignSprite.material as THREE.SpriteMaterial).map?.dispose();
+      (this.callsignSprite.material as THREE.SpriteMaterial).dispose();
+      this.callsignSprite = null;
     }
     if (this.bossLight) {
       scene.remove(this.bossLight);
