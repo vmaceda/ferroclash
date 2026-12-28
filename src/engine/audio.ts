@@ -171,6 +171,8 @@ class SoundEngine {
   private duckCount = 0;
   private sfxPreloadStarted = false;
   private travelVoices = new Map<number, TravelVoice>();
+  private rawAudioCache = new Map<string, ArrayBuffer>();
+  private rawPrefetchStarted = false;
   private lastSpatialAt = new Map<string, number>();
   private activeSpatialVoices = 0;
   private sfxVol = 0.42;
@@ -291,39 +293,91 @@ class SoundEngine {
     });
   }
 
+  public prefetchRawAudio(): void {
+    if (this.rawPrefetchStarted || typeof window === 'undefined') return;
+    this.rawPrefetchStarted = true;
+    const urls: string[] = [
+      ...Object.values(SFX_FILES),
+      ...Object.values(ANNOUNCER_FILES),
+      ...Object.values(TAUNT_FILES).flat(),
+    ];
+    let idx = 0;
+    const pump = () => {
+      const batch = urls.slice(idx, idx + 3);
+      idx += 3;
+      if (batch.length === 0) return;
+      Promise.all(
+        batch.map((url) =>
+          this.rawAudioCache.has(url)
+            ? Promise.resolve()
+            : fetch(url)
+                .then((r) => (r.ok ? r.arrayBuffer() : null))
+                .then((ab) => {
+                  if (ab) this.rawAudioCache.set(url, ab);
+                })
+                .catch(() => {})
+        )
+      ).finally(() => {
+        if (idx < urls.length) window.setTimeout(pump, 60);
+      });
+    };
+    window.setTimeout(pump, 500);
+  }
+
   private preloadSfx(): void {
     if (this.sfxPreloadStarted || !this.ctx) return;
     this.sfxPreloadStarted = true;
     const ctx = this.ctx;
+    const tasks: Array<() => Promise<void>> = [];
+
+    const enqueue = (url: string, onDecoded: (b: AudioBuffer) => void) => {
+      tasks.push(async () => {
+        try {
+          let raw = this.rawAudioCache.get(url);
+          if (!raw) {
+            const res = await fetch(url);
+            if (!res.ok) return;
+            raw = await res.arrayBuffer();
+            this.rawAudioCache.set(url, raw);
+          }
+          const decoded = await ctx.decodeAudioData(raw.slice(0));
+          if (decoded) onDecoded(decoded);
+        } catch {
+          // ignore
+        }
+      });
+    };
+
     for (const [key, url] of Object.entries(SFX_FILES) as [SfxKey, string][]) {
-      fetch(url)
-        .then((res) => (res.ok ? res.arrayBuffer() : null))
-        .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
-        .then((decoded) => {
-          if (decoded) this.sfxBuffers.set(key, decoded);
-        })
-        .catch(() => {});
+      enqueue(url, (b) => {
+        this.sfxBuffers.set(key, b);
+      });
     }
     for (const [key, url] of Object.entries(ANNOUNCER_FILES) as [AnnouncerKey, string][]) {
-      fetch(url)
-        .then((res) => (res.ok ? res.arrayBuffer() : null))
-        .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
-        .then((decoded) => {
-          if (decoded) this.announcerBuffers.set(key, decoded);
-        })
-        .catch(() => {});
+      enqueue(url, (b) => {
+        this.announcerBuffers.set(key, b);
+      });
     }
     for (const urls of Object.values(TAUNT_FILES)) {
       for (const url of urls) {
-        fetch(url)
-          .then((res) => (res.ok ? res.arrayBuffer() : null))
-          .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
-          .then((decoded) => {
-            if (decoded) this.tauntBuffers.set(url, decoded);
-          })
-          .catch(() => {});
+        enqueue(url, (b) => {
+          this.tauntBuffers.set(url, b);
+        });
       }
     }
+
+    let cursor = 0;
+    const step = () => {
+      const slice = tasks.slice(cursor, cursor + 3);
+      cursor += 3;
+      if (slice.length === 0) return;
+      Promise.all(slice.map((fn) => fn())).finally(() => {
+        if (cursor < tasks.length) {
+          window.setTimeout(step, 45);
+        }
+      });
+    };
+    step();
   }
 
   private applyMixLevels(): void {

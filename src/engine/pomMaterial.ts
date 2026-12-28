@@ -13,11 +13,11 @@ export function setGlobalPomQuality(quality: QualityTier): void {
     globalPomUniforms.uGlobalPomMul.value = 0.0;
     globalPomUniforms.uPomSteps.value = 1.0;
   } else if (quality === 'high') {
-    globalPomUniforms.uGlobalPomMul.value = 1.45;
-    globalPomUniforms.uPomSteps.value = 14.0;
+    globalPomUniforms.uGlobalPomMul.value = 1.25;
+    globalPomUniforms.uPomSteps.value = 8.0;
   } else {
     globalPomUniforms.uGlobalPomMul.value = 1.0;
-    globalPomUniforms.uPomSteps.value = 8.0;
+    globalPomUniforms.uPomSteps.value = 4.0;
   }
 }
 
@@ -64,7 +64,7 @@ function loadMap(
   tex.repeat.set(repeat[0], repeat[1]);
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = 4;
+  tex.anisotropy = 2;
   return tex;
 }
 

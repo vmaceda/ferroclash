@@ -295,9 +295,9 @@ export class GameWorld {
 
   applyQuality(): void {
     const qMap: Record<QualityTier, { pr: number; bloom: boolean; bloomScale: number }> = {
-      low: { pr: 1.0, bloom: false, bloomScale: 0.4 },
-      medium: { pr: 1.25, bloom: true, bloomScale: 0.4 },
-      high: { pr: 1.5, bloom: true, bloomScale: 0.5 },
+      low: { pr: 0.9, bloom: false, bloomScale: 0.35 },
+      medium: { pr: 1.0, bloom: true, bloomScale: 0.35 },
+      high: { pr: 1.35, bloom: true, bloomScale: 0.45 },
     };
     const cfg = qMap[this.settings.quality];
     const pr = Math.min(window.devicePixelRatio || 1, cfg.pr);
@@ -1004,9 +1004,14 @@ export class GameWorld {
       this.showAnnouncement(`CTF STAGE ${this.stage} — ${this.ctfLimit} CAPTURES${mutNote}`);
     }
 
-    // Pre-compile WebGL shaders on stage load to prevent mid-combat freeze/hitch
+    // Pre-compile WebGL shaders on stage load (async via KHR_parallel_shader_compile when supported)
     try {
-      this.renderer.compile(this.scene, this.camera);
+      const r = this.renderer as THREE.WebGLRenderer & { compileAsync?: (s: THREE.Scene, c: THREE.Camera) => Promise<void> };
+      if (typeof r.compileAsync === 'function') {
+        r.compileAsync(this.scene, this.camera).catch(() => {});
+      } else {
+        this.renderer.compile(this.scene, this.camera);
+      }
     } catch {
       // Ignore compile failures on unready textures
     }

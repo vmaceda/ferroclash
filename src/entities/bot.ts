@@ -203,6 +203,10 @@ export class BotEntity {
   private pathCacheTimer = 0;
   private wallSlideTimer = 0;
   private wallSlideSign = 1;
+  private _tmpChest = new THREE.Vector3();
+  private _tmpToTarget = new THREE.Vector3();
+  private _tmpRight = new THREE.Vector3();
+  private _tmpWish = new THREE.Vector3();
   public isRemoteHuman = false;
   public netTargetPos = new THREE.Vector3();
   public netTargetYaw = 0;
@@ -633,10 +637,10 @@ export class BotEntity {
       for (const t of targets) {
         if (!t.alive || t.id === this.id) continue;
         if (this.team !== 'none' && t.team === this.team) continue;
-        const chest = new THREE.Vector3(t.pos.x, t.pos.y + 1.0, t.pos.z);
-        const d = eye.distanceTo(chest);
+        this._tmpChest.set(t.pos.x, t.pos.y + 1.0, t.pos.z);
+        const d = eye.distanceTo(this._tmpChest);
         if (d > 56 || d >= bestD) continue;
-        const dir = chest.sub(eye).normalize();
+        const dir = this._tmpChest.sub(eye).normalize();
         const hit = raycastBlocks(eye, dir, d, blocks);
         if (!hit || hit.distance >= d - 0.8) {
           bestD = d;
@@ -665,16 +669,16 @@ export class BotEntity {
         ? 10.5
         : 8.2;
 
-    const wishDir = new THREE.Vector3();
+    const wishDir = this._tmpWish.set(0, 0, 0);
 
     if (bestTarget && !objectivePos) {
-      const toTarget = bestTarget.pos.clone().sub(this.pos);
+      const toTarget = this._tmpToTarget.copy(bestTarget.pos).sub(this.pos);
       toTarget.y = 0;
       const dist = toTarget.length();
       if (dist > 0.01) {
         toTarget.normalize();
         this.yaw = Math.atan2(toTarget.x, toTarget.z);
-        const right = new THREE.Vector3(toTarget.z, 0, -toTarget.x);
+        const right = this._tmpRight.set(toTarget.z, 0, -toTarget.x);
 
         if (this.archetype === 'shredder') {
           wishDir.copy(toTarget).addScaledVector(right, this.strafeDir * 0.45);

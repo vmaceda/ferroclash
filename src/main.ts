@@ -883,6 +883,7 @@ document.addEventListener('visibilitychange', () => {
 // Boot live 3D arena showcase + opening/menu theme immediately behind Main Menu
 world.initMenuShowcase(selectedMode, currentSeed);
 soundEngine.startMenuMusic(true);
+soundEngine.prefetchRawAudio();
 
 // Gamepad Menu Navigation Controller
 let activeGpOverlay: HTMLElement | null = null;
