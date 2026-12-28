@@ -239,6 +239,8 @@ export class GameWorld {
   private remotePlayers = new Map<string, BotEntity>();
   private netSyncTimer = 0;
   public onNetMatchStart: ((mode: GameModeType, seed: string, stage: number) => void) | null = null;
+  private smoothCamY = 0;
+  private camYInit = false;
 
   constructor(container: HTMLElement, public settings: GameSettings) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
@@ -2049,11 +2051,19 @@ export class GameWorld {
       }
     }
 
-    // Camera transform + FOV + Shake
+    // Camera transform + FOV + Shake + smooth stair step interpolation
     const eye = this.player.getEyePosition();
+    if (!this.camYInit || Math.abs(eye.y - this.smoothCamY) > 2.2) {
+      this.smoothCamY = eye.y;
+      this.camYInit = true;
+    } else if (this.player.grounded && eye.y > this.smoothCamY && eye.y - this.smoothCamY <= 1.1) {
+      this.smoothCamY = THREE.MathUtils.lerp(this.smoothCamY, eye.y, Math.min(1, dt * 18));
+    } else {
+      this.smoothCamY = eye.y;
+    }
     const shakeX = (Math.random() - 0.5) * this.player.screenShake * 0.35;
     const shakeY = (Math.random() - 0.5) * this.player.screenShake * 0.35;
-    this.camera.position.set(eye.x + shakeX, eye.y + shakeY, eye.z);
+    this.camera.position.set(eye.x + shakeX, this.smoothCamY + shakeY, eye.z);
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = this.player.yaw;
     this.camera.rotation.x = this.player.pitch;

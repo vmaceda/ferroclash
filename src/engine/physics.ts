@@ -8,6 +8,32 @@ export interface RayHit {
   block?: AABB;
 }
 
+const MAX_STEP_HEIGHT = 0.95;
+
+function canStandAt(
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  height: number,
+  blocks: AABB[]
+): boolean {
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (
+      y + height > b.minY + 0.02 &&
+      y < b.maxY - 0.02 &&
+      x + radius > b.minX + 0.01 &&
+      x - radius < b.maxX - 0.01 &&
+      z + radius > b.minZ + 0.01 &&
+      z - radius < b.maxZ - 0.01
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function moveAndSlide(
   pos: THREE.Vector3,
   vel: THREE.Vector3,
@@ -37,9 +63,14 @@ export function moveAndSlide(
         pos.x + radius > b.minX &&
         pos.x - radius < b.maxX
       ) {
-        // Step-up support for low ledges / stairs (<= 0.55m)
+        // Step-up support for low ledges / stairs (<= 0.95m) with headroom clearance check
         const stepHeight = b.maxY - pos.y;
-        if (stepHeight > 0 && stepHeight <= 0.55 && vel.y <= 1.0) {
+        if (
+          stepHeight > 0 &&
+          stepHeight <= MAX_STEP_HEIGHT &&
+          vel.y <= 2.5 &&
+          canStandAt(pos.x, b.maxY + 0.001, pos.z, radius, height, blocks)
+        ) {
           pos.y = b.maxY;
           grounded = true;
           continue;
@@ -68,7 +99,12 @@ export function moveAndSlide(
         pos.z - radius < b.maxZ
       ) {
         const stepHeight = b.maxY - pos.y;
-        if (stepHeight > 0 && stepHeight <= 0.55 && vel.y <= 1.0) {
+        if (
+          stepHeight > 0 &&
+          stepHeight <= MAX_STEP_HEIGHT &&
+          vel.y <= 2.5 &&
+          canStandAt(pos.x, b.maxY + 0.001, pos.z, radius, height, blocks)
+        ) {
           pos.y = b.maxY;
           grounded = true;
           continue;
