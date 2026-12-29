@@ -46,11 +46,30 @@ const itchZip = path.join(releaseDir, `ferroclash-itch-${nextVersion}.zip`);
 const cgZip = path.join(releaseDir, `ferroclash-crazygames-${nextVersion}.zip`);
 
 if (process.platform === 'win32') {
-  const psCmd = [
-    'Add-Type -AssemblyName System.IO.Compression.FileSystem;',
-    `[System.IO.Compression.ZipFile]::CreateFromDirectory('${stageDir.replace(/'/g, "''")}', '${itchZip.replace(/'/g, "''")}');`,
-  ].join(' ');
-  execSync(`powershell -NoProfile -Command "${psCmd}"`, { stdio: 'inherit' });
+  // Explicitly write POSIX forward-slash ('/') zip entry names so Linux/CDN hosts (itch.io, CrazyGames) extract subdirectories properly
+  const psScript = `
+Add-Type -AssemblyName System.IO.Compression;
+Add-Type -AssemblyName System.IO.Compression.FileSystem;
+$root = (Resolve-Path '${stageDir.replace(/'/g, "''")}').Path;
+$zipPath = '${itchZip.replace(/'/g, "''")}';
+if (Test-Path $zipPath) { Remove-Item -Force $zipPath };
+$zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create);
+try {
+  Get-ChildItem -Path $root -Recurse -File | ForEach-Object {
+    $rel = $_.FullName.Substring($root.Length).TrimStart('\\', '/').Replace('\\', '/');
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null;
+  }
+} finally {
+  $zip.Dispose();
+}
+`;
+  const psFile = path.join(releaseDir, '_zip_build.ps1');
+  fs.writeFileSync(psFile, psScript, 'utf8');
+  try {
+    execSync(`powershell -NoProfile -ExecutionPolicy Bypass -File "${psFile}"`, { stdio: 'inherit' });
+  } finally {
+    fs.rmSync(psFile, { force: true });
+  }
 } else {
   execSync(`cd "${stageDir}" && zip -r "${itchZip}" .`, { stdio: 'inherit' });
 }
