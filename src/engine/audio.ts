@@ -109,29 +109,29 @@ const ANNOUNCER_FILES: Record<AnnouncerKey, string> = {
   blue_scores: './audio/announcer/blue_scores.ogg?v=20261212_1',
 };
 
-export type TauntVoice = 'optimus' | 'cartman' | 'spongebob';
+export type TauntVoice = 'titan' | 'scrapper' | 'spark';
 
 const TAUNT_FILES: Record<TauntVoice, string[]> = {
-  optimus: [
-    './audio/taunts/optimus_1.ogg?v=20261213_1',
-    './audio/taunts/optimus_2.ogg?v=20261213_1',
-    './audio/taunts/optimus_3.ogg?v=20261213_1',
-    './audio/taunts/optimus_4.ogg?v=20261213_1',
-    './audio/taunts/optimus_5.ogg?v=20261213_1',
+  titan: [
+    './audio/taunts/titan_1.ogg?v=20261229_1',
+    './audio/taunts/titan_2.ogg?v=20261229_1',
+    './audio/taunts/titan_3.ogg?v=20261229_1',
+    './audio/taunts/titan_4.ogg?v=20261229_1',
+    './audio/taunts/titan_5.ogg?v=20261229_1',
   ],
-  cartman: [
-    './audio/taunts/cartman_1.ogg?v=20261213_1',
-    './audio/taunts/cartman_2.ogg?v=20261213_1',
-    './audio/taunts/cartman_3.ogg?v=20261213_1',
-    './audio/taunts/cartman_4.ogg?v=20261213_1',
-    './audio/taunts/cartman_5.ogg?v=20261213_1',
+  scrapper: [
+    './audio/taunts/scrapper_1.ogg?v=20261229_1',
+    './audio/taunts/scrapper_2.ogg?v=20261229_1',
+    './audio/taunts/scrapper_3.ogg?v=20261229_1',
+    './audio/taunts/scrapper_4.ogg?v=20261229_1',
+    './audio/taunts/scrapper_5.ogg?v=20261229_1',
   ],
-  spongebob: [
-    './audio/taunts/spongebob_1.ogg?v=20261213_1',
-    './audio/taunts/spongebob_2.ogg?v=20261213_1',
-    './audio/taunts/spongebob_3.ogg?v=20261213_1',
-    './audio/taunts/spongebob_4.ogg?v=20261213_1',
-    './audio/taunts/spongebob_5.ogg?v=20261213_1',
+  spark: [
+    './audio/taunts/spark_1.ogg?v=20261229_1',
+    './audio/taunts/spark_2.ogg?v=20261229_1',
+    './audio/taunts/spark_3.ogg?v=20261229_1',
+    './audio/taunts/spark_4.ogg?v=20261229_1',
+    './audio/taunts/spark_5.ogg?v=20261229_1',
   ],
 };
 
@@ -1006,7 +1006,7 @@ class SoundEngine {
     const now = performance.now();
     if (!bypassCooldown && now - this.lastTauntTime < 6500) return;
 
-    const voices: TauntVoice[] = ['optimus', 'cartman', 'spongebob'];
+    const voices: TauntVoice[] = ['titan', 'scrapper', 'spark'];
     const chosenVoice = voice ?? voices[Math.floor(Math.random() * voices.length)];
     const pool = TAUNT_FILES[chosenVoice];
     const candidates = pool.filter((u) => u !== this.lastTauntUrl);

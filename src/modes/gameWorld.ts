@@ -320,11 +320,11 @@ export class GameWorld {
     this.applyQuality();
   }
 
-  private playerTauntVoice: TauntVoice = 'optimus';
+  private playerTauntVoice: TauntVoice = 'titan';
   private botTauntVoices = new Map<string, TauntVoice>();
 
   private pickRandomTauntVoice(): TauntVoice {
-    const voices: TauntVoice[] = ['optimus', 'cartman', 'spongebob'];
+    const voices: TauntVoice[] = ['titan', 'scrapper', 'spark'];
     return voices[Math.floor(Math.random() * voices.length)];
   }
 
